@@ -68,7 +68,7 @@ The dashboard shows the profile card, with the latest sync status and **Sync now
 
 ### Achievement sets
 
-A game with DLC or several sets (such as Team Fortress 2's class sets) gets one card per set. Each set is completed and disabled on its own, and a set shares its game's playtime. A DLC set you do not own is tagged **Not owned**, and its achievements are left out of the counters. Sets without achievements are not shown. A set that appears in a game you already synced is tagged **New achievements added** while it is not complete.
+A game with DLC or several sets (such as Team Fortress 2's class sets) gets one card per set. Each set is completed and disabled on its own, and a set shares its game's playtime. A new DLC set you do not own is not added, so it is not shown. A DLC set already in your list stays even if you do not own it (for example one added by an earlier version), tagged **Not owned**, and its achievements are left out of the counters. Sets without achievements are not shown. A set that appears in a game you already synced is tagged **New achievements added** while it is not complete.
 
 ### Not completed
 
