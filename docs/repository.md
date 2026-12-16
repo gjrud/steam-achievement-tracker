@@ -21,7 +21,7 @@ Each exported method's behavior is described in the sections below. In summary:
 
 - Single autocommit statement: `DeactivateProfile`, `TouchProfileSynced`, `SaveLibrarySettings`, `SetUpdateChecksEnabled`, `StartSyncRun`, `FinishSyncRun`, `UpdateSyncRunProgress`, `CancelRunningSyncRuns`, `HasSetData`, `HasStoredAchievementData`, and all read methods.
 - One transaction: `SaveProfile`, `ClearProfileData` (its reads and deletes), `SaveOwnedGames` (the whole owned list and its not-owned sweep), `UpsertOwnedGame`, `SaveGameSync`, `SaveGameWarning` (warning part; `UpsertOwnedGame` runs first in its own transaction), `MarkGamePreviouslyCompleted`, `ToggleMissingAchievementsInDLC`, `DisableMissingOwnedGames`, `DisableProfileGame`, `EnableProfileGame`, `RecomputeGameTags`, `SaveCover`.
-- Not atomic across calls: `Dashboard` does its reads in separate statements without a read transaction, so `Summary`, `LatestSyncRun` and the card list can reflect different moments (the card lists themselves come from one `loadGameCards` pass).
+- Not atomic across calls: `Dashboard` does its reads in separate statements without a read transaction, so `Summary`, `LatestSyncRun` and the card list can reflect different moments (the card lists themselves come from one `loadGameCards` pass). The Discovery list is a further separate statement, so it can differ from the card lists by one sync commit.
 
 ## Exported types
 
@@ -31,11 +31,12 @@ Each exported method's behavior is described in the sections below. In summary:
 | `Summary` | `repository.go` | Dashboard totals; see [Summary](#summary). |
 | `SyncRun` | `repository.go` | Sync run record: `ID`, `ProfileID`, `StartedAt`, `FinishedAt`, `Status`, `GamesTotal`, `GamesSynced`, `GamesFailed`, `Error`. |
 | `GameCard` | `repository.go` | One dashboard entry (game or set) with flags, tags and cover URL. JSON keys are camelCase. |
-| `Dashboard` | `repository.go` | `Summary`, `LatestSyncRun`, and the four lists `Suggestions`, `Completed`, `Warnings`, `Disabled`. |
+| `Dashboard` | `repository.go` | `Summary`, `LatestSyncRun`, the four card lists `Suggestions`, `Completed`, `Warnings`, `Disabled`, and `Discovery` (`[]DiscoveryCard`). |
+| `DiscoveryCard` | `repository.go` | One unowned DLC set in the Discovery list: `AppID`, `GroupID`, `EntryKey`, `Name`, `SetName`, `GameName`, `DLCAppID`, cover fields, `PlaytimeForever`, `TotalAchievements`, `GlobalAvgPercent` (nil when unknown), `CompletedSets` (a sort key only, not shown). JSON keys are camelCase. See [Discovery list](#discovery-list-dashboardgo). |
 | `GameRecord` | `repository.go` | Owned-game input for `SaveOwnedGames` and `UpsertOwnedGame`: `AppID`, `Name`, `PlaytimeForever`, `Purchased`, `Unvetted`. |
 | `AchievementRecord` | `repository.go` | Achievement input: `APIName`, `GlobalPercent`, `Unlocked`, `UnlockTime`, `Archived`. |
 | `ProfileGameState` | `repository.go` | State of one entry, including flags; `Exists` is false for history-only reads. |
-| `GameSyncUpdate` | `repository.go` | One game's sync: owned facts plus all eligible `Sets`. An empty `Sets` prunes every entry of the game. |
+| `GameSyncUpdate` | `repository.go` | One game's sync: owned facts plus all eligible `Sets`, and the listed `UnownedSets` with `UnownedSetsKnown`. An empty `Sets` prunes every entry of the game. |
 | `SetSyncUpdate` | `repository.go` | One entry (`GroupID`) within a `GameSyncUpdate`, including its achievements. |
 | `CoverUpdate` | `repository.go` | Input for `SaveCover`: `ImageAppID`, `Kind`, `FileName`, `Cached` (bool, never a path), `SourceURL`, `Downloaded`. |
 | `CoverRecord` | `repository.go` | Stored cover row returned by `GetCover` and `ListCovers`. |
@@ -99,13 +100,13 @@ Per-profile library options are not in `settings`; they are in `profile_library_
 
 `ClearProfileData(profileID)` follows this sequence:
 
-1. One transaction. Every read below runs on the transaction, never on `r.db`, because the database has one connection (`SetMaxOpenConns(1)`) and a read on `r.db` inside an open transaction waits forever. The reads are: check whether the profile is active (`activeProfile(tx)`); collect every app id the profile references (`profileAppIDs(tx, ...)`: union over `profile_games`, `profile_achievements`, `profile_game_flags`, `profile_game_tags`, `game_snapshots`, `profile_owned_games`); collect the DLC image ids of its sets (`profileDLCImageAppIDs(tx, ...)`). Reading inside the transaction means a sync cannot insert shared rows between the candidate reads and the deletes.
+1. One transaction. Every read below runs on the transaction, never on `r.db`, because the database has one connection (`SetMaxOpenConns(1)`) and a read on `r.db` inside an open transaction waits forever. The reads are: check whether the profile is active (`activeProfile(tx)`); collect every app id the profile references (`profileAppIDs(tx, ...)`: union over `profile_games`, `profile_achievements`, `profile_game_flags`, `profile_game_tags`, `game_snapshots`, `profile_owned_games`, `profile_unowned_dlc_sets`); collect the DLC image ids of its entries and listed unowned sets (`profileDLCImageAppIDs(tx, ...)`). Reading inside the transaction means a sync cannot insert shared rows between the candidate reads and the deletes.
 2. Still in the transaction:
-   - Delete the profile's rows from `profile_achievements`, `profile_game_flags`, `profile_owned_games`, `profile_game_tags`, `game_snapshots`, `profile_games`, `sync_runs`, `profile_library_settings`.
+   - Delete the profile's rows from `profile_achievements`, `profile_game_flags`, `profile_owned_games`, `profile_game_tags`, `game_snapshots`, `profile_games`, `profile_unowned_dlc_sets`, `sync_runs`, `profile_library_settings`.
    - If the profile was active, set `active_profile_id = ''`.
    - Delete the `profiles` row.
-   - `deleteOrphanRowsForAppIDs`: delete `achievements` of those apps that no `profile_achievements` row references; delete `game_sets` of those apps that have no `profile_games` rows at all (any profile); delete `games` of those apps that no `profile_games`, `profile_achievements`, `profile_game_flags`, `profile_owned_games`, `profile_game_tags` or `game_snapshots` row references.
-   - `deleteOrphanCoverRows` over the union of app ids and DLC image ids: delete `cover_images` rows that no remaining `profile_games` entry displays. An image id is still used when some entry has that app id (DLC entries fall back to the game's cover), or when some entry is bound to it as DLC (`game_sets.dlcappid <> 0`). Both checks are index searches (`orphanCoverRowsSQL`). Returns the deleted ids.
+   - `deleteOrphanRowsForAppIDs`: delete `achievements` of those apps that no `profile_achievements` row references; delete `game_sets` of those apps that have no `profile_games` rows at all (any profile); delete `games` of those apps that no `profile_games`, `profile_achievements`, `profile_game_flags`, `profile_owned_games`, `profile_game_tags`, `game_snapshots` or `profile_unowned_dlc_sets` row references.
+   - `deleteOrphanCoverRows` over the union of app ids and DLC image ids: delete `cover_images` rows that no remaining `profile_games` entry displays. An image id is still used when some entry has that app id (DLC entries fall back to the game's cover), or when some entry is bound to it as DLC (`game_sets.dlcappid <> 0`). Listed unowned sets count the same way: an id is kept when a listed set is bound to it as `dlcappid`, or a listed set of that app id falls back to it. These checks are index searches (`orphanCoverRowsSQL`). Returns the deleted ids.
 3. Commit.
 
 The caller (`ClearActiveUserData` in `app.go`, documented in [app-service.md](app-service.md)) then removes `<GameImages>/<id>` for the returned ids. Covers still used by another profile remain on disk. Removing the profile also removes its `profile_library_settings` row; re-adding the same SteamID64 starts with `DefaultLibrarySettings()`.
@@ -134,7 +135,7 @@ Not removed by `ClearProfileData`: `achievements`/`games` rows still referenced 
 The owned-list write the syncer uses (`syncer.prepareOwnedGames`, once per sync). One transaction, one `now` for the whole batch:
 
 1. For each game: upserts `games(appid, name)` and upserts `profile_owned_games` with `playtime_forever`, `purchased`, and `vetted = !Unvetted`. The two statements are prepared once on the transaction.
-2. The not-owned sweep over the same ids, as `DisableMissingOwnedGames` does (see below). An empty list flags every entry of the profile as `not_owned`.
+2. The not-owned sweep over the same ids, as `DisableMissingOwnedGames` does (see below). An empty list flags every entry of the profile as `not_owned`, and the sweep also deletes the profile's `profile_unowned_dlc_sets` rows of apps not in the list.
 
 Any error rolls back the whole batch, so a failed write leaves the stored library as it was. The syncer fails the run on that error. The method uses only its own transaction: the pool holds one connection, so calling a `Repository` method that begins a transaction from inside it would wait forever.
 
@@ -153,6 +154,7 @@ One transaction for one game. In order:
 5. For each set: upsert `achievements` (`groupid`, `archived`, `global_percent`) and `profile_achievements` (`unlocked`, `unlock_time`).
 6. `pruneStaleEntries`: delete `profile_game_tags` and `profile_games` of this app whose `groupid` is not in the new set list. `profile_game_flags` and `game_snapshots` are kept. Then `pruneStaleGameSets`: delete `game_sets` of this app whose `groupid` is not in the new set list and that no `profile_games` row (any profile) references. A set another profile still holds stays until that profile syncs. `HasSetData` turns false once the app has no `game_sets` or `profile_games` row with `groupid <> 0`.
 7. For each set: upsert `profile_games` (all stats and flags from the update); insert a `game_snapshots` row only when the latest snapshot's (total, unlocked, is_completed) differs from this update or none exists; `recomputeGameTagsTx`.
+8. `replaceUnownedSets` (`profile_unowned_dlc_sets`). With `UnownedSetsKnown` true, the app's rows are deleted and `UnownedSets` is inserted. With it false (no ownership answer), only the rows whose groupid is one of this update's `Sets` are deleted, so a set that is now an entry is not also listed. The syncer sets `UnownedSetsKnown` only when the user-groups answer is non-empty, or when the game has no achievements or uses the legacy path.
 
 An empty `Sets` removes all entries of the app (step 6 keeps none) and every `game_sets` row of the app that no profile references. The syncer uses that for games whose eligible sets are empty. `WasCompleted` and `NewlyIncomplete` come from the caller; this method does not derive them.
 
@@ -185,38 +187,38 @@ Single read, no transaction. True when the profile has a `game_snapshots` row fo
   - Entries of apps not in `owned` get a flag with `disabled = 1`, `disabled_reason = 'not_owned'`. On conflict a `manual` reason is kept (`notOwnedReasonSQL`), so a re-own does not re-enable a manually disabled entry.
   - Flags with `disabled_reason = 'not_owned'` for apps in `owned` are re-enabled (`disabled = 0`, reason NULL). Manual disables stay.
   - Tags of entries of apps not in `owned` are deleted. With an empty `owned`, every entry is flagged and all tags of the profile are deleted.
+  - Listed unowned DLC sets (`profile_unowned_dlc_sets`) of apps not in `owned` are deleted; with an empty `owned`, all of the profile's listed sets are deleted.
   - Tags are not recomputed for re-enabled entries. The next game sync for those apps recomputes them.
 
 ## Dashboard (`dashboard.go`)
 
 ### Entry points
 
-- `Dashboard(profileID) (Dashboard, error)`: `Summary`, `LatestSyncRun`, then one `loadGameCards` pass, then the four lists are filtered and sorted from that one slice. The lists are consistent with each other. The cards share `Tags` slices and pointer fields when a card appears in two lists. Treat the result as read-only.
+- `Dashboard(profileID) (Dashboard, error)`: `Summary`, `LatestSyncRun`, then one `loadGameCards` pass, then the four card lists are filtered and sorted from that one slice. The card lists are consistent with each other. `Discovery` is read last, by its own statement (see [Discovery list](#discovery-list-dashboardgo)). The cards share `Tags` slices and pointer fields when a card appears in two lists. Treat the result as read-only.
 - `GameCards(profileID, filter string) ([]GameCard, error)`: one list. Filter values: `suggestions`, `completed`, `warnings`, `disabled`. Any other value means `suggestions`.
 - `Summary(profileID) (Summary, error)`: totals (below).
 - `ProfileGame(profileID, appID, groupID) (ProfileGameState, error)`: one entry's state. When the entry has no `profile_games` row (pruned, or never synced), falls back to the flags and snapshots (`profileGameHistory`): `WasCompleted` is true if a completed snapshot exists or the manual flag is set; `HasHistory` is true if any snapshot exists for the entry (the set was seen before); `Exists` stays false. `HasHistory` is filled only in this fallback: an existing row leaves it false.
 - `DisabledProfileGameIDs(profileID) (map[int64]bool, error)`: app ids the sync should skip. An app qualifies when every one of its `profile_games` entries has a disabled flag. An app with a `not_owned` flag and no entries also qualifies. Orphan disabled flags (no `profile_games` row, reason not `not_owned`) do not skip the app.
 
-### The four lists
+### The card lists
 
-Each list is a subset of the cards; `disabled` is the first filter.
+Each list is a subset of the cards; `disabled` is the first filter. The Discovery list is separate (see [Discovery list](#discovery-list-dashboardgo)).
 
 | List | Filter (`includeGameCard`) | Sort (`sortGameCards`) |
 | --- | --- | --- |
-| Suggestions (`suggestions`, default) | not disabled and not completed | Groups below. |
+| Suggestions (`suggestions`, default) | not disabled, not completed, and not `dlc_not_owned` | Groups below. |
 | Completed (`completed`) | not disabled and `is_completed` | By display name, then `EntryKey`. |
 | Warnings (`warnings`) | not disabled and `sync_warning` (may also be completed) | By display name, then `EntryKey`. |
 | Disabled (`disabled`) | `disabled` (manual or not-owned) | By display name, then `EntryKey`. |
 
-Suggestion sort groups (category order, lower first):
+Suggestion sort groups (category order, lower first). Cards of unowned DLC (`dlc_not_owned`) are not in this list (`isSuggestionCard`); they are in Discovery or in Disabled:
 
-0. Candidate: a card with achievements, not DLC-not-owned, and not flagged `missing_achievements_in_dlc`.
+0. Candidate: a card with achievements and not flagged `missing_achievements_in_dlc`.
    - Newly incomplete cards come before others.
    - Among newly incomplete: fewer missing achievements (`total - unlocked`) first, then higher completion, then name.
    - Among the rest: higher `suggestion_score` first (NULL counts as 0), then name.
-1. Not owned: `dlc_not_owned` cards. By name.
-2. DLC-missing flagged: cards with the `missing_achievements_in_dlc` flag (and not DLC-not-owned). Higher `suggestion_score` first, then name. The newly-incomplete ordering of group 0 does not apply here.
-3. No achievements: `total_achievements = 0`, by name. Takes priority over group 1 and 2, so a DLC-not-owned card with zero achievements sits here.
+1. DLC-missing flagged: cards with the `missing_achievements_in_dlc` flag. Higher `suggestion_score` first, then name. The newly-incomplete ordering of group 0 does not apply here.
+2. No achievements: `total_achievements = 0`, by name. Takes priority over group 1, so a flagged card with zero achievements sits here.
 
 `lessByName` compares lowercased display names, then `EntryKey`, so the order is deterministic.
 
@@ -236,10 +238,35 @@ Suggestion sort groups (category order, lower first):
 | `TotalAchievementsUnlocked` | Sum of `unlocked_achievements` over enabled entries whose `dlc_not_owned = 0`. |
 | `TotalUnlockedCount` | Same expression as `TotalAchievementsUnlocked`; always equal. Both exported in JSON. |
 | `TotalAchievementsAvailable` | Sum of `total_achievements` over enabled, owned entries. |
-| `NewlyIncompleteGamesCount` | Count of enabled entries with `newly_incomplete = 1` (entries, not distinct games). |
+| `NewlyIncompleteGamesCount` | Count of enabled entries with `newly_incomplete = 1` and `dlc_not_owned = 0` (entries, not distinct games). An unowned DLC set is not counted while unowned; its stored flag is kept and counts again once owned. |
 | `OverallCompletionPercentage` | `TotalAchievementsUnlocked / TotalAchievementsAvailable * 100`, or `0` when available is 0. |
 
 Entries of DLC the profile does not own are left out of the unlocked and available sums. A DLC or named set follows its base app's vetted state.
+
+## Discovery list (`dashboard.go`)
+
+`Dashboard.Discovery` lists the unowned DLC sets of the profile. It is read by `discoveryCardsSQL` (one statement, one snapshot) and sorted by `sortedDiscovery`. It has two sources:
+
+- the profile's listed rows in `profile_unowned_dlc_sets`;
+- the profile's stored entries with `dlc_not_owned = 1`, which take their set name and DLC id from `game_sets`.
+
+Both sources are joined to `games` and to `profile_owned_games` for the same app, so only apps the profile owns appear. A set is left out when:
+
+- its `profile_game_flags` row is disabled (the flag is per set, as in the other lists);
+- its app is in `DisabledProfileGameIDs` (every entry of the app is disabled, or it has a `not_owned` flag and no entries). The Go side passes that array as JSON (`json_each`), the same rule the sync uses to skip apps, so both lists agree. Rows are not deleted, so re-enabling restores them;
+- `total_achievements = 0`;
+- for the listed branch, a `profile_games` row exists for the same `(profile_id, appid, groupid)`. The query excludes such a row structurally (`not exists`), so a set is never returned twice. A key is never both listed and stored in practice (see [database.md](database.md#profile_unowned_dlc_sets)).
+
+Card fields:
+
+- `Name` is `DisplayName(gameName, setName, groupid)`; `EntryKey` is `EntryKey(appid, groupid)`.
+- `CompletedSets` is the raw count of the app's completed entries with `dlc_not_owned = 0`. Disabled entries are included. It is not a ratio. It is only a sort key; no view shows it.
+- `GlobalAvgPercent` is `profile_games.missing_avg_unlock` for a stored set and `profile_unowned_dlc_sets.global_avg_percent` for a listed one. It is nil when unknown.
+- The cover is the DLC's cached cover when `cover_images` has one with `cached = 1`, else the game's cover.
+
+Order, descending unless noted: `CompletedSets`, then `PlaytimeForever`, then `GlobalAvgPercent` (nil last), then `Name` ascending (lower-cased), then `EntryKey` ascending. The field is `null` in JSON when the list is empty.
+
+Discovery cards have no backend tags, no suggestion score and no counter contribution. The frontend builds the card's tags itself (`set`, `dlc`, `dlc_not_owned`, shown as **Set**, **DLC** and **Not owned**) and shows `GlobalAvgPercent` as its missing-average line; the card does not show `CompletedSets` (see [frontend.md](frontend.md)). `GameCards` does not accept a discovery filter; the value falls back to `suggestions`.
 
 ## Tag model
 
@@ -254,7 +281,7 @@ Tags are stored per entry in `profile_game_tags` and read into `GameCard.Tags`. 
 | `untouched` | stat | `playtime_forever <= 0`; not for DLC-not-owned | | `0 playtime` |
 | `almost_there` | stat | in progress and score `>= 40`; not for DLC-not-owned | score | completion, missing average, score text |
 | `in_progress` | stat | not completed, has achievements, has playtime, score `< 40`; not for DLC-not-owned | score | same text |
-| `new_achievements_added` | issue | not completed and `newly_incomplete = 1` (set by a completed game that grew, or a new set of a scanned game, see [syncer.md](syncer.md)) | | `new achievements added, not completed` |
+| `new_achievements_added` | issue | not completed, `newly_incomplete = 1` and `dlc_not_owned = 0` (set by a completed game that grew, or a new set of a scanned game, see [syncer.md](syncer.md)) | | `new achievements added, not completed` |
 | `missing_achievements_in_dlc` | issue | not completed and `missing_achievements_in_dlc` flag | | `manual DLC-missing flag` |
 | `dlc_not_owned` | issue | `dlc_not_owned = 1` | | `DLC for this set is not owned` |
 | `missing_cover_art` | issue | no cached cover file for the entry (after DLC fallback) | | `no cached cover image` |
@@ -265,7 +292,9 @@ Notes on the rules:
 - The progress score is `suggestion_score` when set. Otherwise `completion*0.5 + missing_avg*0.5` when `missing_avg_unlock` is set, otherwise `completion*0.5`.
 - Stat tags are skipped entirely when `sync_warning = 1` and `last_synced_at` is NULL (a placeholder that never synced).
 - A DLC-not-owned entry gets only `completed`, `no_achievements` (when applicable) and the issue tags. No `untouched` or progress tag.
+- **Not owned** can appear only on a stored unowned set that has a sync warning, in the Sync errors view (the view that shows tags for it). Not completed excludes unowned sets, Disabled cards have no tags, and an unowned set is never completed. Listed unowned sets (`profile_unowned_dlc_sets`) have no entry, so they have no backend tag. Their Discovery card shows **Not owned** from the frontend, not from this tag.
 - Completed entries never get `new_achievements_added` or `missing_achievements_in_dlc`. The flags remain in storage.
+- An unowned DLC set (`dlc_not_owned = 1`) never gets `new_achievements_added`, and `NewlyIncompleteGamesCount` skips it. The stored `newly_incomplete` flag is not changed by this, so the tag and the count return once the DLC is owned again.
 - Disabled entries get no tags at all.
 - `missing_cover_art` uses the same effective cover as display (see [covers.md](covers.md#display-url-and-dlc-fallback)).
 

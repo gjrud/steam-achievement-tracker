@@ -29,6 +29,7 @@
     filteredCompleted = [],
     filteredWarnings = [],
     filteredDisabled = [],
+    filteredDiscovery = [],
     viewFiltered = false,
     gameActionLoading = false,
     clearingData = false,
@@ -58,6 +59,17 @@
 
   let tagFilterVisible = $derived((activeView === 'suggestions' || activeView === 'completed') && visibleTagFilterOptions.length > 0)
   let tagFilterLabel = $derived(activeView === 'completed' ? 'Filter completed games by tag' : 'Filter not completed games by tag')
+  // Discovery entries are unowned DLC sets, rendered by the same GameCard as every other view. The user owns none of
+  // the set, so it has no unlocks (empty bar, `0 / N`), and the set's global average unlock rate is the "Missing avg
+  // unlock" line (every achievement of the set is missing). Tags go through gameTags, so chip order matches other cards.
+  // completedSets only sorts on the backend and is not shown.
+  let discoveryGames = $derived(filteredDiscovery.map((card) => ({
+    ...card,
+    tags: ['set', 'dlc', 'dlc_not_owned'],
+    unlockedAchievements: 0,
+    completionPercent: 0,
+    missingAvgUnlock: card.globalAvgPercent ?? null
+  })))
   // Search text is trimmed so a trailing space does not reset the incremental grid.
   let listResetKey = $derived(`${viewSearch.trim()}|${activeTagFilter}`)
 
@@ -93,6 +105,8 @@
     <SyncErrorsView games={filteredWarnings} {viewSearch} {tagLabel} {toneClass} {tagTone} {gameTitle} {gameWarning} {hasAchievements} {shouldShowSyncErrorMessage} {completionLabel} {pct} {gameActionLoading} {onOpenGameMenu} onRunGameAction={onRunGameAction} />
   {:else if activeView === 'disabled'}
     <DisabledView games={filteredDisabled} {viewSearch} {gameTitle} {gameWarning} {hasAchievements} {completionLabel} {pct} {formatPlaytime} {gameActionLoading} {onRunGameAction} showDisabledReasonLabel={showDisabledReasonLabel} />
+  {:else if activeView === 'discovery'}
+    <section class="section-block"><div class="section-head"><div><h2>Discovery</h2><p class="section-copy">DLC achievement sets you don't own, ranked by completed sets in the game, playtime and global completion rate.</p></div><span class="pill">{filteredDiscovery.length} results</span></div>{#if filteredDiscovery.length}<IncrementalGrid items={discoveryGames} resetKey={listResetKey} gridClass="game-grid">{#snippet children(game)}<GameCard {game} {gameTags} {tagLabel} {toneClass} {tagTone} {gameTitle} {gameWarning} {hasAchievements} {shouldShowSyncErrorMessage} {cardProgress} {completionLabel} {formatPlaytime} {pct} {missingAvgUnlockLabel} />{/snippet}</IncrementalGrid>{:else}<p class="empty-state">{viewFiltered ? 'No matching games.' : 'No unowned DLC with achievements found.'}</p>{/if}</section>
   {:else}
     <SettingsView {state} {updates} {clearingData} {savingSettings} onClearData={onClearData} onSetLibrarySettings={onSetLibrarySettings} />
   {/if}

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -398,7 +399,7 @@ func TestMarkGamePreviouslyCompletedTogglesManualFlag(t *testing.T) {
 }
 
 func TestSuggestionOrderingHandlesDLCFlags(t *testing.T) {
-	// Unowned DLC with a higher score than every candidate still sorts after all candidates.
+	// An unowned DLC card is not in the Not completed view, whatever its score; the rest keep their order.
 	unownedScore := 95.0
 	cards := []GameCard{
 		{AppID: 5, Name: "Unowned DLC", TotalAchievements: 10, CompletionPercent: 0, SuggestionScore: &unownedScore, DLCNotOwned: true},
@@ -408,41 +409,40 @@ func TestSuggestionOrderingHandlesDLCFlags(t *testing.T) {
 		{AppID: 4, Name: "No Achievements", TotalAchievements: 0},
 	}
 
-	sortGameCards(cards, "suggestions")
+	list := filterSorted(cards, "suggestions")
 
-	got := []int64{cards[0].AppID, cards[1].AppID, cards[2].AppID, cards[3].AppID, cards[4].AppID}
-	want := []int64{1, 2, 5, 3, 4}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("suggestion order = %v, want %v", got, want)
-		}
+	got := make([]int64, len(list))
+	for i, c := range list {
+		got[i] = c.AppID
+	}
+	want := []int64{1, 2, 3, 4}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("suggestion order = %v, want %v", got, want)
 	}
 }
 
-func TestSuggestionGroupsOrderCandidateNotOwnedDLCFlaggedNoAchievements(t *testing.T) {
+func TestSuggestionGroupsOrderCandidateDLCFlaggedNoAchievements(t *testing.T) {
 	score := func(v float64) *float64 { return &v }
 	cards := []GameCard{
 		// Names are chosen so name order alone would give a different result than group order.
 		{AppID: 1, Name: "Zed Candidate", TotalAchievements: 10, UnlockedAchievements: 1, CompletionPercent: 10, SuggestionScore: score(50)},
+		// Unowned DLC: not in the Not completed view at all, whatever its score or flags.
 		{AppID: 2, Name: "Aaa Unowned", TotalAchievements: 10, SuggestionScore: score(95), DLCNotOwned: true},
-		// Both flags: belongs to the not-owned group, ordered by name with other not-owned cards.
 		{AppID: 3, Name: "Ccc Both Flags", TotalAchievements: 10, SuggestionScore: score(99), DLCNotOwned: true, MissingDLC: true},
 		{AppID: 4, Name: "Bbb Flagged Low", TotalAchievements: 10, UnlockedAchievements: 1, CompletionPercent: 10, SuggestionScore: score(10), MissingDLC: true},
 		{AppID: 5, Name: "Zed Flagged High", TotalAchievements: 10, UnlockedAchievements: 8, CompletionPercent: 80, SuggestionScore: score(80), MissingDLC: true},
 		{AppID: 6, Name: "Aaa No Achievements", TotalAchievements: 0},
 	}
 
-	sortGameCards(cards, "suggestions")
+	list := filterSorted(cards, "suggestions")
 
-	want := []int64{1, 2, 3, 5, 4, 6}
-	for i := range want {
-		if cards[i].AppID != want[i] {
-			got := make([]int64, len(cards))
-			for j := range cards {
-				got[j] = cards[j].AppID
-			}
-			t.Fatalf("suggestion order = %v, want %v (candidate < not-owned < DLC-flagged < no-achievements)", got, want)
-		}
+	got := make([]int64, len(list))
+	for i, c := range list {
+		got[i] = c.AppID
+	}
+	want := []int64{1, 5, 4, 6}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("suggestion order = %v, want %v (candidate < DLC-flagged < no-achievements; unowned excluded)", got, want)
 	}
 }
 
@@ -475,14 +475,14 @@ func TestCompletedEntriesDropNewAndDLCMissingIssueTags(t *testing.T) {
 	}
 }
 
-func TestDLCNotOwnedSetsStayOutOfTotalsAndRankLast(t *testing.T) {
+func TestDLCNotOwnedSetsStayOutOfTotalsAndSuggestions(t *testing.T) {
 	repo := testRepository(t)
 	profile, err := repo.SaveProfile("11111111111111111", "User One", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	seedDashboardGame(t, repo, profile.ID, dashboardSeed{AppID: 10, Name: "Candidate", Total: 10, Unlocked: 1, Percent: 10, Score: 5, Playtime: 60})
-	// The unowned set scores higher than every candidate, yet must still sort last.
+	// The unowned set scores higher than every candidate; it is listed in Discovery, not in Not completed.
 	saveSeedGame(t, repo, profile.ID, 20, "Owned Base", 60,
 		dashboardSeed{GroupID: 0, Total: 10, Unlocked: 4, Percent: 40, Score: 20},
 		dashboardSeed{GroupID: 1, DLCAppID: 555, SetName: "Unowned Pack", Total: 10, Unlocked: 0, Percent: 0, Score: 95, DLCNotOwned: true})
@@ -491,19 +491,17 @@ func TestDLCNotOwnedSetsStayOutOfTotalsAndRankLast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertEntryKeys(t, "suggestions", dashboard.Suggestions, []string{"20:0", "10:0", "20:1"})
+	assertEntryKeys(t, "suggestions", dashboard.Suggestions, []string{"20:0", "10:0"})
 	assertEntryKeys(t, "completed", dashboard.Completed, nil)
+	assertDiscoveryKeys(t, "discovery", dashboard.Discovery, []string{"20:1"})
 
-	unowned := dashboard.Suggestions[2]
-	if !unowned.DLCNotOwned || unowned.Disabled || unowned.IsCompleted {
-		t.Fatalf("unowned card = %#v, want DLCNotOwned in Not completed view", unowned)
+	unowned := discoveryByEntryKey(t, dashboard.Discovery, "20:1")
+	if unowned.DLCAppID != 555 || unowned.TotalAchievements != 10 || unowned.GameName != "Owned Base" {
+		t.Fatalf("unowned discovery card = %#v, want the unowned set of 555", unowned)
 	}
-	if !hasTagValue(unowned.Tags, "dlc_not_owned") {
-		t.Fatalf("unowned card tags = %v, want dlc_not_owned", unowned.Tags)
-	}
-	for _, tag := range []string{"in_progress", "almost_there", "untouched"} {
-		if hasTagValue(unowned.Tags, tag) {
-			t.Fatalf("unowned card tags = %v, want no %s", unowned.Tags, tag)
+	for _, c := range dashboard.Suggestions {
+		if c.DLCNotOwned {
+			t.Fatalf("suggestion %s is a DLC-not-owned card, want none in Not completed", c.EntryKey)
 		}
 	}
 	if dashboard.Summary.TotalAchievementsAvailable != 20 || dashboard.Summary.TotalAchievementsUnlocked != 5 {

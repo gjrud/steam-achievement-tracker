@@ -41,6 +41,7 @@ const (
 	deleteOrphanGameSetsSQL = `delete from game_sets where appid in (select value from json_each(?)) and not exists (select 1 from profile_games pg where pg.appid=game_sets.appid)`
 	deleteOrphanGamesSQL    = `delete from games where appid in (select value from json_each(?)) and not exists (select 1 from profile_games pg where pg.appid=games.appid)
 		and not exists (select 1 from profile_achievements pa where pa.appid=games.appid)
+		and not exists (select 1 from profile_unowned_dlc_sets u where u.appid=games.appid)
 		and not exists (select 1 from profile_game_flags f where f.appid=games.appid)
 		and not exists (select 1 from profile_owned_games po where po.appid=games.appid)
 		and not exists (select 1 from profile_game_tags t where t.appid=games.appid)
@@ -69,12 +70,16 @@ func deleteOrphanRowsForAppIDs(tx *sql.Tx, appIDs []int64) error {
 // the orphan test of deleteOrphanCoverRows, split like entriesForImageAppSQL so it uses the indexes. A row is kept
 // when some entry has app id = image id (idx_profile_games_appid), or when some entry is bound to it as DLC
 // (idx_game_sets_dlcappid, then the entry via idx_profile_games_appid). Together the two NOT EXISTS cover every entry
-// that displays the image. Package-level so the query-plan tests run the shipped SQL.
+// that displays the image. Unowned DLC sets (profile_unowned_dlc_sets, not entries) display the same covers: a row is
+// also kept when an unowned set is bound to it as DLC (idx_profile_unowned_dlc_sets_dlcappid), or when an unowned set
+// of the app falls back to it (idx_profile_unowned_dlc_sets_appid). Package-level so the query-plan tests run the shipped SQL.
 const orphanCoverRowsSQL = `select image_appid from cover_images where image_appid in (select value from json_each(?))
 	and not exists (select 1 from profile_games pg where pg.appid = cover_images.image_appid)
 	and not exists (select 1 from game_sets gs
 		join profile_games pg on pg.appid=gs.appid and pg.groupid=gs.groupid
 		where gs.dlcappid = cover_images.image_appid and gs.dlcappid <> 0)
+	and not exists (select 1 from profile_unowned_dlc_sets u where u.dlcappid = cover_images.image_appid)
+	and not exists (select 1 from profile_unowned_dlc_sets u where u.appid = cover_images.image_appid)
 	order by image_appid`
 
 // deleteOrphanCoverRows removes cached cover rows for the given image app ids that no remaining entry displays.

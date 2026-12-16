@@ -738,8 +738,9 @@ func TestFullSyncFetchesDLCCoverOnlyWhenStale(t *testing.T) {
 	}
 }
 
-// An unowned DLC set that is not stored is not added, so no cover is requested for its DLC id.
-func TestFullSyncSkipsCoverForUnownedDLCSet(t *testing.T) {
+// An unowned DLC set that is not stored is not added (no entry), but it is listed for Discovery, so its DLC cover is
+// requested like any set's cover.
+func TestFullSyncFetchesCoverForUnownedDLCSetListing(t *testing.T) {
 	paths := testPaths(t)
 	repo := openTestRepository(t, paths)
 	profile := testProfile(t, repo)
@@ -755,11 +756,14 @@ func TestFullSyncSkipsCoverForUnownedDLCSet(t *testing.T) {
 
 	result := runServiceOK(t, serviceWithImages(t, repo, fake, paths), profile)
 	requireSyncResult(t, result, expectedSyncResult{status: "success", total: 1, synced: 1, failed: 0})
-	if got := fake.count("store", 711); got != 0 {
-		t.Fatalf("store lookups for unowned DLC = %d, want 0 (set not added)", got)
+	if got := fake.count("store", 711); got != 1 {
+		t.Fatalf("store lookups for unowned DLC = %d, want 1 (listed for Discovery)", got)
 	}
-	if _, ok, err := repo.GetCover(711); err != nil || ok {
-		t.Fatalf("cover row for unowned DLC: ok=%v err=%v, want no row", ok, err)
+	if _, ok, err := repo.GetCover(711); err != nil || !ok {
+		t.Fatalf("cover row for unowned DLC: ok=%v err=%v, want a row", ok, err)
+	}
+	if card, ok := discoveryCardByKey(t, repo, profile.ID, "710:1"); !ok || card.DLCAppID != 711 {
+		t.Fatalf("discovery card = %#v (found %v), want the unowned DLC set of 711", card, ok)
 	}
 	if cards := cardsForApp(allCards(t, repo, profile.ID), 710); len(cards) != 1 || cards[0].GroupID != 0 {
 		t.Fatalf("cards = %#v, want base entry only", cards)
@@ -1758,6 +1762,21 @@ func allCards(t *testing.T, repo *repository.Repository, profileID int64) []repo
 		}
 	}
 	return out
+}
+
+// discoveryCardByKey returns the Discovery card with the given entry key, and whether there is one.
+func discoveryCardByKey(t *testing.T, repo *repository.Repository, profileID int64, entryKey string) (repository.DiscoveryCard, bool) {
+	t.Helper()
+	dashboard, err := repo.Dashboard(profileID)
+	if err != nil {
+		t.Fatalf("dashboard: %v", err)
+	}
+	for _, card := range dashboard.Discovery {
+		if card.EntryKey == entryKey {
+			return card, true
+		}
+	}
+	return repository.DiscoveryCard{}, false
 }
 
 func cardsForApp(cards []repository.GameCard, appID int64) []repository.GameCard {

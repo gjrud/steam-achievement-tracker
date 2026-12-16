@@ -309,7 +309,33 @@ var migrations = []migration{
 	{version: 2, name: "cover_cached_flag", sql: coverCachedFlagSQL, compact: true},
 	{version: 3, name: "rewrite_stored_sync_text", sql: rewriteStoredSyncTextSQL, compact: true},
 	{version: 4, name: "add_lookup_indexes_and_prune_snapshots", sql: lookupIndexesAndPruneSnapshotsSQL},
+	{version: 5, name: "unowned_dlc_sets", sql: unownedDLCSetsSQL},
 }
+
+// unownedDLCSetsSQL is migration 5. It adds profile_unowned_dlc_sets: DLC-bound achievement sets the profile does not
+// own that have never been stored as entries (see SaveGameSync). The rows are for the Discovery list only. They have
+// no profile_games, game_snapshots, tag or achievement rows, so they affect no counter, tag or new-set rule. Each game
+// sync replaces the rows of its app, so a row is removed once the DLC is owned or the set is no longer reported.
+// The dlcappid index serves the orphan cover check (orphanCoverRowsSQL), which must find rows by DLC id.
+const unownedDLCSetsSQL = `
+CREATE TABLE IF NOT EXISTS profile_unowned_dlc_sets(
+  profile_id integer not null,
+  appid integer not null,
+  groupid integer not null,
+  dlcappid integer not null,
+  name text not null,
+  sort_order integer not null default 0,
+  total_achievements integer not null,
+  global_avg_percent real,
+  updated_at text not null,
+  primary key(profile_id, appid, groupid),
+  foreign key(profile_id) references profiles(id),
+  foreign key(appid) references games(appid)
+);
+
+CREATE INDEX IF NOT EXISTS idx_profile_unowned_dlc_sets_appid on profile_unowned_dlc_sets(appid);
+CREATE INDEX IF NOT EXISTS idx_profile_unowned_dlc_sets_dlcappid on profile_unowned_dlc_sets(dlcappid);
+`
 
 // pruneSnapshotsSQL deletes game_snapshots rows that nothing reads. Per (profile_id, appid, groupid) it keeps the
 // latest row (max id) and the latest completed row. The readers ask only whether a completed row exists, whether any

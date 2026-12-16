@@ -1,7 +1,27 @@
 import {describe, expect, test} from 'vitest'
-import {sortByTitle} from './filter.js'
+import {matchesDiscoverySearch, sortByTitle} from './filter.js'
 
 const titles = (games) => games.map((game) => game.name)
+
+describe('matchesDiscoverySearch', () => {
+  const card = {name: 'Pack Title', setName: 'Raw Set', gameName: 'Base Game'}
+
+  test('an empty query matches every card', () => {
+    expect(matchesDiscoverySearch(card, '')).toBe(true)
+  })
+
+  test('matches the set title, the raw set name or the base game name', () => {
+    expect(matchesDiscoverySearch(card, 'pack title')).toBe(true)
+    expect(matchesDiscoverySearch(card, 'raw')).toBe(true)
+    expect(matchesDiscoverySearch(card, 'base')).toBe(true)
+  })
+
+  test('does not match on anything else, and tolerates missing fields', () => {
+    expect(matchesDiscoverySearch(card, 'nothing here')).toBe(false)
+    expect(matchesDiscoverySearch({name: 'Only Name'}, 'only')).toBe(true)
+    expect(matchesDiscoverySearch({name: 'Only Name'}, 'base')).toBe(false)
+  })
+})
 
 describe('sortByTitle', () => {
   test('sorts by title case-insensitively, and breaks a case-only tie the way localeCompare does', () => {

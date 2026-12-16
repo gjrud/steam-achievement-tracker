@@ -38,7 +38,7 @@
     missingAvgUnlockLabel,
     shouldShowSyncErrorMessage
   } from './lib/game.js'
-  import {matchesViewFilters, matchesSearchQuery, sortByTitle} from './lib/filter.js'
+  import {matchesDiscoverySearch, matchesViewFilters, matchesSearchQuery, sortByTitle} from './lib/filter.js'
   import {gameTags, suggestionTagOptions, tagLabel, tagTone, toneClass, tagCountsFromGames} from './lib/tag.js'
   import {showDisabledReasonLabel} from './lib/disabled.js'
 
@@ -433,7 +433,7 @@
   function shouldFocusSearch(event) {
     // Nothing typed while the clear dialog is open may reach the page behind it.
     if (clearConfirmOpen) return false
-    if (!['suggestions', 'completed', 'warnings', 'disabled'].includes(activeView)) return false
+    if (!['suggestions', 'completed', 'discovery', 'warnings', 'disabled'].includes(activeView)) return false
     if (event.metaKey || event.ctrlKey || event.altKey) return false
     if (event.key.length !== 1) return false
     return !isEditableTarget(event.target) && !isInteractiveTarget(event.target)
@@ -494,6 +494,8 @@
   const suggestions = $derived(dashboard?.suggestions || [])
   const completed = $derived(sortByTitle(dashboard?.completed || []))
   const disabled = $derived(sortByTitle(dashboard?.disabled || []))
+  // Discovery keeps the backend order (completed sets, playtime, global rate, then name); the frontend does not re-sort it.
+  const discovery = $derived(dashboard?.discovery || [])
   const normalizedViewSearch = $derived(viewSearch.trim().toLowerCase())
   const warningGames = $derived((dashboard?.warnings || []).filter((game) => game.syncWarning))
   // Tag filter chips follow the active view's list; views without a tag filter get no games and no chips.
@@ -509,6 +511,7 @@
   const filteredCompleted = $derived(completed.filter((game) => matchesViewFilters(game, normalizedViewSearch, activeTagFilter)))
   const filteredWarnings = $derived(warningGames.filter((game) => matchesSearchQuery(game, normalizedViewSearch)))
   const filteredDisabled = $derived(disabled.filter((game) => matchesSearchQuery(game, normalizedViewSearch)))
+  const filteredDiscovery = $derived(discovery.filter((card) => matchesDiscoverySearch(card, normalizedViewSearch)))
   const viewFiltered = $derived(Boolean(viewSearch.trim() || activeTagFilter))
   const clearConfirmText = $derived(appState?.profile ? appState.profile.steamId64 || appState.profile.displayName : '')
   // Same order as the screen switch below: the dashboard is the last branch.
@@ -569,6 +572,7 @@
     {filteredCompleted}
     {filteredWarnings}
     {filteredDisabled}
+    {filteredDiscovery}
     {viewFiltered}
     {gameActionLoading}
     {clearingData}

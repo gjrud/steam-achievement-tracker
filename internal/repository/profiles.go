@@ -108,6 +108,7 @@ func (r *Repository) ClearProfileData(profileID int64) ([]int64, error) {
 		`delete from profile_game_tags where profile_id=?`,
 		`delete from game_snapshots where profile_id=?`,
 		`delete from profile_games where profile_id=?`,
+		`delete from profile_unowned_dlc_sets where profile_id=?`,
 		`delete from sync_runs where profile_id=?`,
 		`delete from profile_library_settings where profile_id=?`,
 	} {
@@ -137,10 +138,14 @@ func (r *Repository) ClearProfileData(profileID int64) ([]int64, error) {
 	return removed, nil
 }
 
+// profileDLCImageAppIDs lists the DLC ids of the profile's entries and of its unowned DLC sets: the cover image app ids
+// that removing the profile may orphan.
 func profileDLCImageAppIDs(q querier, profileID int64) ([]int64, error) {
 	rows, err := q.Query(`select distinct gs.dlcappid from profile_games pg
 		join game_sets gs on gs.appid=pg.appid and gs.groupid=pg.groupid
-		where pg.profile_id=? and gs.dlcappid<>0 order by gs.dlcappid`, profileID)
+		where pg.profile_id=? and gs.dlcappid<>0
+		union select dlcappid from profile_unowned_dlc_sets where profile_id=? and dlcappid<>0
+		order by 1`, profileID, profileID)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +182,8 @@ func profileAppIDs(q querier, profileID int64) ([]int64, error) {
 		union select appid from profile_game_tags where profile_id=?
 		union select appid from game_snapshots where profile_id=?
 		union select appid from profile_owned_games where profile_id=?
-	) order by appid`, profileID, profileID, profileID, profileID, profileID, profileID)
+		union select appid from profile_unowned_dlc_sets where profile_id=?
+	) order by appid`, profileID, profileID, profileID, profileID, profileID, profileID, profileID)
 	if err != nil {
 		return nil, err
 	}

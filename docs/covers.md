@@ -58,7 +58,7 @@ Asset hosts (`images.go`):
 
 ## Sync-side decision (`refreshCover`)
 
-Runs after a successful game sync: for a game without achievements only the game id (`saveGameWithoutAchievements`, `syncer.go`); otherwise `coverImageAppIDs` (the game id, then each distinct DLC id). Nothing runs when `Service.Images` is nil (`syncer.go`). Failures are logged (`refresh cover <id>: ...`) and never fail the game sync.
+Runs after a successful game sync: for a game without achievements only the game id (`saveGameWithoutAchievements`, `syncer.go`); otherwise `coverImageAppIDs` (the game id, then each distinct DLC id). When the ownership answer is known, the DLC ids of the unowned sets listed for Discovery are included too, so an unowned DLC set that is only listed still gets its cover (see [syncer.md](syncer.md#unowned-dlc-listing)). Nothing runs when `Service.Images` is nil (`syncer.go`). Failures are logged (`refresh cover <id>: ...`) and never fail the game sync.
 
 1. Read the stored state (`storedCover` -> `images.Stored{Kind, FileName, CheckedAt}`). `CheckedAt` is parsed from RFC3339; an unparseable value counts as never checked.
 2. `NeedsRefresh(imageAppID, prev, now)`. If false, return with no network I/O.
@@ -211,7 +211,7 @@ Which image id is displayed for an entry (`effectiveCoverAppIDSQL`):
 - Non-DLC entries (`game_sets.dlcappid = 0` or no set row): the game's id.
 - DLC-bound entries: the DLC id, when `cover_images` has a row for it with `cached = 1`. Otherwise the game's id.
 
-So a DLC set without its own cover shows the parent game's cover, and a DLC cover saved later takes over at the next read. The `missing_cover_art` tag uses the same rule, so a DLC set counts as covered when its parent is.
+So a DLC set without its own cover shows the parent game's cover, and a DLC cover saved later takes over at the next read. The `missing_cover_art` tag uses the same rule, so a DLC set counts as covered when its parent is. Discovery cards use the same rule in their own query (`discoveryCardsSQL`).
 
 When the displayed image URL is empty, `GameCard.svelte` renders a placeholder: the first letter of the game title and a small **Missing cover** label. The image is loaded with `loading="lazy"`.
 
@@ -234,7 +234,8 @@ Because the file name is whitelisted and the id is numeric, the handler cannot r
 
 ## Deletion
 
-- `ClearProfileData` deletes `cover_images` rows that no remaining profile entry displays, and returns their ids. The rule (`orphanCoverRowsSQL`): a row is kept when some remaining entry has the id as its app id (DLC entries fall back to the game cover, so they keep it), or when some entry is bound to it as DLC (`game_sets.dlcappid <> 0`; an image app id is the DLC id for a bound set, else the game id). See [repository.md](repository.md#profile-removal).
+- `ClearProfileData` deletes `cover_images` rows that no remaining profile entry or listed unowned set displays, and returns their ids. The rule (`orphanCoverRowsSQL`): a row is kept when some remaining entry has the id as its app id (DLC entries fall back to the game cover, so they keep it), or when some entry is bound to it as DLC (`game_sets.dlcappid <> 0`; an image app id is the DLC id for a bound set, else the game id). A listed unowned set (`profile_unowned_dlc_sets`) keeps its cover the same way: the id is kept when a listed set is bound to it as `dlcappid`, or when a listed set of that app id falls back to it. See [repository.md](repository.md#profile-removal).
+- The `SaveOwnedGames` sweep and `SaveGameSync` remove listed rows as described in [repository.md](repository.md). They delete no cover rows: a cover left unused stays until the next profile removal.
 - `ClearActiveUserData(deleteProfileData=true)` then calls `removeCachedGameImages(GameImages, ids)`, which `RemoveAll`s `<GameImages>/<id>` for each returned id (skipping ids `<= 0`). Failure is returned to the caller, after the database change has already committed.
 - `DeactivateProfile` (Remove profile with data kept) deletes nothing from the cache.
 - `ids` whose directory exists but have no `cover_images` row are not removed by this path.

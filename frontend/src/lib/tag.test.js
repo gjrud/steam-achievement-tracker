@@ -2,10 +2,11 @@ import {describe, expect, test} from 'vitest'
 import {matchesTagFilter} from './filter.js'
 import {gameTags, suggestionTagOptions, tagCountFromGames, tagCountsFromGames, tagDescription, tagLabel, tagTone} from './tag.js'
 
-// Backend incomplete tag names. MUST stay in sync with internal/repository/tags.go: the profileGameTags sort list and
-// the stat/issue tag candidates (statTagCandidates, issueTagCandidates). Checked against that file when this list was
-// last edited. 'completed' is excluded because it is not offered as a filter chip.
-const backendIncompleteTags = ['new_achievements_added', 'almost_there', 'in_progress', 'untouched', 'no_achievements', 'missing_achievements_in_dlc', 'missing_cover_art', 'sync_warning', 'dlc_not_owned']
+// Backend incomplete tag names offered as filter chips. MUST stay in sync with internal/repository/tags.go: the
+// profileGameTags sort list and the stat/issue tag candidates (statTagCandidates, issueTagCandidates). Checked against
+// that file when this list was last edited. 'completed' is excluded because it is not offered as a filter chip, and
+// 'dlc_not_owned' is excluded because unowned DLC sets live only on Discovery, never in a chip view.
+const backendIncompleteTags = ['new_achievements_added', 'almost_there', 'in_progress', 'untouched', 'no_achievements', 'missing_achievements_in_dlc', 'missing_cover_art', 'sync_warning']
 
 describe('gameTags', () => {
   test('hides new-achievement and DLC-missing tags on completed cards', () => {
@@ -90,8 +91,12 @@ describe('suggestion tag options', () => {
     expect(new Set(suggestionTagOptions).size).toBe(suggestionTagOptions.length)
   })
 
+  test('offers no chip for dlc_not_owned, since no chip view holds unowned DLC sets', () => {
+    expect(suggestionTagOptions).not.toContain('dlc_not_owned')
+  })
+
   test('pins the chip order: neutral tags adjacent after untouched, danger tags last', () => {
-    expect(suggestionTagOptions).toEqual(['new_achievements_added', 'almost_there', 'in_progress', 'untouched', 'unvetted', 'no_achievements', 'set', 'dlc', 'dlc_not_owned', 'missing_achievements_in_dlc', 'missing_cover_art', 'sync_warning'])
+    expect(suggestionTagOptions).toEqual(['new_achievements_added', 'almost_there', 'in_progress', 'untouched', 'unvetted', 'no_achievements', 'set', 'dlc', 'missing_achievements_in_dlc', 'missing_cover_art', 'sync_warning'])
   })
 
   test('card tags use the filter chip order for every chip tag', () => {

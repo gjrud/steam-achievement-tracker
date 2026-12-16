@@ -15,7 +15,7 @@ import (
 var currentTables = []string{
 	"achievements", "cover_images", "game_sets", "game_snapshots", "games", "profile_achievements",
 	"profile_game_flags", "profile_game_tags", "profile_games", "profile_library_settings", "profile_owned_games",
-	"profiles", "schema_migrations", "settings", "sync_runs",
+	"profiles", "profile_unowned_dlc_sets", "schema_migrations", "settings", "sync_runs",
 }
 
 var gamesColumns = []string{"appid", "name", "has_achievements", "achievement_status", "created_at", "updated_at"}

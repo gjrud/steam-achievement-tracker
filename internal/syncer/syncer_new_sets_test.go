@@ -1,6 +1,7 @@
 package syncer
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/gjrud/steam-achievement-tracker/internal/repository"
@@ -299,11 +300,12 @@ func TestFullSyncNewDLCSetNotOwnedIsSkipped(t *testing.T) {
 	if n := faultInt(t, paths, `select count(*) from profile_game_tags where profile_id=? and appid=? and groupid=1`, profile.ID, 907); n != 0 {
 		t.Fatalf("tag rows for unowned DLC set = %d, want 0", n)
 	}
-	if _, ok, err := repo.GetCover(9071); err != nil || ok {
-		t.Fatalf("cover row for unowned DLC: ok=%v err=%v, want no row", ok, err)
+	// The unowned set is listed for Discovery, so its DLC cover is fetched once (the set itself is not stored).
+	if _, ok, err := repo.GetCover(9071); err != nil || !ok {
+		t.Fatalf("cover row for unowned DLC: ok=%v err=%v, want a row", ok, err)
 	}
-	if got := fake.count("store", 9071); got != 0 {
-		t.Fatalf("store lookups for unowned DLC = %d, want 0", got)
+	if got := fake.count("store", 9071); got != 1 {
+		t.Fatalf("store lookups for unowned DLC = %d, want 1", got)
 	}
 
 	fake.userBody[907] = userJSON([]int64{1}, []int64{0, 1})
@@ -352,8 +354,9 @@ func TestFullSyncFirstScanStoresOnlyOwnedSets(t *testing.T) {
 	if n := faultInt(t, paths, `select count(*) from game_sets where appid=? and groupid=2`, 911); n != 0 {
 		t.Fatalf("game_sets rows for unowned DLC set = %d, want 0", n)
 	}
-	if got := fake.count("store", 9112); got != 0 {
-		t.Fatalf("store lookups for unowned DLC = %d, want 0", got)
+	// The unowned set is listed for Discovery, so its cover is requested too.
+	if got := fake.count("store", 9112); got != 1 {
+		t.Fatalf("store lookups for unowned DLC = %d, want 1", got)
 	}
 	if got := fake.count("store", 9111); got != 1 {
 		t.Fatalf("store lookups for owned DLC = %d, want 1", got)
@@ -382,17 +385,57 @@ func TestFullSyncStoredUnownedDLCSetIsKept(t *testing.T) {
 		if !set.Exists || set.TotalAchievements != 1 {
 			t.Fatalf("sync %d: stored unowned DLC set = %#v, want kept with 1 achievement", sync, set)
 		}
-		card := setCard(t, repo, profile.ID, 912, 1)
-		if !card.DLCNotOwned || !hasTag(card.Tags, "dlc_not_owned") {
-			t.Fatalf("sync %d: stored unowned DLC card = %#v, want DLCNotOwned with dlc_not_owned", sync, card)
+		// A stored unowned set is not in the Not completed view; Discovery lists it.
+		if cards := cardsForApp(allCards(t, repo, profile.ID), 912); len(cards) != 1 || cards[0].GroupID != 0 {
+			t.Fatalf("sync %d: cards = %#v, want base entry only in Not completed", sync, cards)
 		}
-		for _, tag := range []string{"in_progress", "almost_there", "untouched"} {
-			if hasTag(card.Tags, tag) {
-				t.Fatalf("sync %d: stored unowned DLC tags = %v, want no %s", sync, card.Tags, tag)
-			}
+		if card, ok := discoveryCardByKey(t, repo, profile.ID, "912:1"); !ok || card.DLCAppID != 9121 || card.TotalAchievements != 1 {
+			t.Fatalf("sync %d: discovery card = %#v (found %v), want the unowned DLC set 912:1", sync, card, ok)
 		}
 		// Owned game 912 (1 owned), base 1/1 unlocked; the unowned DLC set's 1 achievement stays out of the totals.
 		requireSummaryCounts(t, repo, profile.ID, summaryCounts{owned: 1, achievements: 1, unlocked: 1})
+	}
+}
+
+// Regression: an unowned DLC set of a game scanned before is listed (not stored), not tagged, and once the DLC is
+// owned it is stored and flagged newly_incomplete, as a new set of a scanned game, and its listing is removed.
+func TestFullSyncUnownedDLCSetOwnedLaterIsNewlyIncomplete(t *testing.T) {
+	paths := testPaths(t)
+	repo := openTestRepository(t, paths)
+	profile := testProfile(t, repo)
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 915, Name: "Later Owned", PlaytimeForever: 10}})
+	setGameResponse(fake, 915, []groupFixture{{id: 0}}, []achFixture{{name: "BASE", key: 1, group: 0}}, []int64{1})
+	svc := serviceWithImages(t, repo, fake, paths)
+	runServiceOK(t, svc, profile)
+
+	fake.gameBody[915] = gameJSON(
+		[]groupFixture{{id: 0}, {id: 1, name: "Season Pass", dlc: 9151}},
+		[]achFixture{{name: "BASE", key: 1, group: 0}, {name: "DLC_1", key: 2, group: 1}, {name: "DLC_2", key: 3, group: 1}},
+	)
+	fake.userBody[915] = userJSON([]int64{1}, []int64{0})
+	runServiceOK(t, svc, profile)
+	if state := requireProfileGame(t, repo, profile.ID, 915, 1); state.Exists {
+		t.Fatalf("unowned DLC set state = %#v, want no entry", state)
+	}
+	requireNoNewAchievementsFlag(t, repo, profile.ID, 915)
+	if _, ok := discoveryCardByKey(t, repo, profile.ID, "915:1"); !ok {
+		t.Fatal("unowned DLC set is not listed in Discovery")
+	}
+
+	fake.userBody[915] = userJSON([]int64{1}, []int64{0, 1})
+	runServiceOK(t, svc, profile)
+	set := requireProfileGame(t, repo, profile.ID, 915, 1)
+	if !set.Exists || !set.NewlyIncomplete || set.IsCompleted {
+		t.Fatalf("DLC set after purchase = %#v, want stored, incomplete and newly incomplete", set)
+	}
+	if card := setCard(t, repo, profile.ID, 915, 1); card.DLCNotOwned || !hasTag(card.Tags, "new_achievements_added") {
+		t.Fatalf("DLC set card after purchase = %#v, want owned with new_achievements_added", card)
+	}
+	if _, ok := discoveryCardByKey(t, repo, profile.ID, "915:1"); ok {
+		t.Fatal("owned DLC set still listed in Discovery")
+	}
+	if n := faultInt(t, paths, `select count(*) from profile_unowned_dlc_sets where profile_id=? and appid=?`, profile.ID, 915); n != 0 {
+		t.Fatalf("unowned rows after purchase = %d, want 0", n)
 	}
 }
 
@@ -589,5 +632,218 @@ func TestFullSyncNewSetAfterAllEntriesPrunedIsFlagged(t *testing.T) {
 	}
 	if card := setCard(t, repo, profile.ID, 910, 1); !hasTag(card.Tags, "new_achievements_added") {
 		t.Fatalf("new set tags = %v, want new_achievements_added", card.Tags)
+	}
+}
+
+// An unowned DLC set that is not stored is listed with its name, DLC id, counted total and the average global percent
+// of its counted achievements (archived ones left out). It gets no profile_games, snapshot or tag rows.
+func TestFullSyncUnownedDLCListingRowFields(t *testing.T) {
+	paths := testPaths(t)
+	repo := openTestRepository(t, paths)
+	profile := testProfile(t, repo)
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 920, Name: "Listed Fields", PlaytimeForever: 10}})
+	fake.gameBody[920] = gameJSON(
+		[]groupFixture{{id: 0}, {id: 1, name: "Season Pass", dlc: 9201}},
+		[]achFixture{
+			{name: "BASE", key: 1, group: 0},
+			{name: "DLC_A", key: 2, group: 1, percent: 10},
+			{name: "DLC_B", key: 3, group: 1, percent: 30},
+			{name: "DLC_OLD", key: 4, group: 1, percent: 90, archived: true},
+		},
+	)
+	fake.userBody[920] = userJSON([]int64{1}, []int64{0})
+	runFullSyncOK(t, repo, fake, profile)
+
+	if n := faultInt(t, paths, `select count(*) from profile_unowned_dlc_sets where profile_id=? and appid=920 and groupid=1 and dlcappid=9201 and name='Season Pass' and total_achievements=2`, profile.ID); n != 1 {
+		t.Fatalf("listed row fields do not match, count = %d", n)
+	}
+	if n := faultInt(t, paths, `select cast(round(global_avg_percent*10) as integer) from profile_unowned_dlc_sets where profile_id=? and appid=920`, profile.ID); n != 200 {
+		t.Fatalf("listed avg*10 = %d, want 200 (mean of 10 and 30, archived left out)", n)
+	}
+	if n := faultInt(t, paths, `select count(*) from profile_games where profile_id=? and appid=920 and groupid=1`, profile.ID); n != 0 {
+		t.Fatalf("profile_games rows for listed set = %d, want 0", n)
+	}
+	if n := faultInt(t, paths, `select count(*) from game_snapshots where profile_id=? and appid=920`, profile.ID); n != 1 {
+		t.Fatalf("snapshot rows = %d, want only the base game's 1", n)
+	}
+	if n := faultInt(t, paths, `select count(*) from profile_game_tags where profile_id=? and appid=920 and groupid=1`, profile.ID); n != 0 {
+		t.Fatalf("tag rows for listed set = %d, want 0", n)
+	}
+}
+
+// An empty groups answer does not show which DLC is owned. The listed rows of the app are then kept as they are, and
+// nothing is added: the sets are skipped as before.
+func TestFullSyncEmptyGroupsKeepsUnownedListing(t *testing.T) {
+	paths := testPaths(t)
+	repo := openTestRepository(t, paths)
+	profile := testProfile(t, repo)
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 921, Name: "Empty Groups", PlaytimeForever: 10}})
+	fake.gameBody[921] = gameJSON(
+		[]groupFixture{{id: 0}, {id: 1, name: "Season Pass", dlc: 9211}},
+		[]achFixture{{name: "BASE", key: 1, group: 0}, {name: "DLC_1", key: 2, group: 1}, {name: "DLC_2", key: 3, group: 1}},
+	)
+	fake.userBody[921] = userJSON([]int64{1}, []int64{0})
+	runFullSyncOK(t, repo, fake, profile)
+	before := faultInt(t, paths, `select count(*) from profile_unowned_dlc_sets where profile_id=? and appid=921 and groupid=1`, profile.ID)
+	if before != 1 {
+		t.Fatalf("listed rows after first sync = %d, want 1", before)
+	}
+
+	fake.userBody[921] = userJSON([]int64{}, []int64{})
+	runFullSyncOK(t, repo, fake, profile)
+	if n := faultInt(t, paths, `select count(*) from profile_unowned_dlc_sets where profile_id=? and appid=921 and groupid=1`, profile.ID); n != 1 {
+		t.Fatalf("listed rows after empty-groups sync = %d, want kept (1)", n)
+	}
+	if n := faultInt(t, paths, `select count(*) from profile_games where profile_id=? and appid=921 and groupid=1`, profile.ID); n != 0 {
+		t.Fatalf("profile_games rows after empty-groups sync = %d, want 0", n)
+	}
+}
+
+// A first scan with only an unowned DLC set: the game gets its base entry, the set is listed, and nothing is flagged.
+func TestFullSyncFirstScanWithOnlyUnownedDLC(t *testing.T) {
+	paths := testPaths(t)
+	repo := openTestRepository(t, paths)
+	profile := testProfile(t, repo)
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 922, Name: "Only Unowned", PlaytimeForever: 10}})
+	fake.gameBody[922] = gameJSON(
+		[]groupFixture{{id: 0}, {id: 1, name: "Season Pass", dlc: 9221}},
+		[]achFixture{{name: "BASE", key: 1, group: 0}, {name: "DLC_1", key: 2, group: 1}},
+	)
+	fake.userBody[922] = userJSON([]int64{1}, []int64{0})
+	runFullSyncOK(t, repo, fake, profile)
+
+	if cards := cardsForApp(allCards(t, repo, profile.ID), 922); len(cards) != 1 || cards[0].GroupID != 0 || cards[0].NewlyIncomplete {
+		t.Fatalf("cards = %#v, want the base entry only, not flagged", cards)
+	}
+	requireNoNewAchievementsFlag(t, repo, profile.ID, 922)
+	if _, ok := discoveryCardByKey(t, repo, profile.ID, "922:1"); !ok {
+		t.Fatal("unowned DLC set is not listed in Discovery after the first scan")
+	}
+}
+
+// The no-achievements path (a game with nothing stored and no achievements now) clears the app's listed rows.
+func TestFullSyncNoAchievementsPathClearsUnownedListing(t *testing.T) {
+	paths := testPaths(t)
+	repo := openTestRepository(t, paths)
+	profile := testProfile(t, repo)
+	if err := repo.SaveGameSync(repository.GameSyncUpdate{
+		ProfileID: profile.ID, AppID: 923, Name: "Now Empty", PlaytimeForever: 10, HasAchievements: false,
+		AchievementStatus: "no_achievements", SyncedAt: "2026-01-01T00:00:00Z",
+		UnownedSets:      []repository.UnownedSetUpdate{{GroupID: 1, DLCAppID: 9231, Name: "Old Pack", TotalAchievements: 2}},
+		UnownedSetsKnown: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := faultInt(t, paths, `select count(*) from profile_unowned_dlc_sets where profile_id=? and appid=923`, profile.ID); n != 1 {
+		t.Fatalf("seeded listed rows = %d, want 1", n)
+	}
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 923, Name: "Now Empty", PlaytimeForever: 10}})
+	fake.gameBody[923] = gameJSON(nil, nil)
+	runFullSyncOK(t, repo, fake, profile)
+
+	if n := faultInt(t, paths, `select count(*) from profile_unowned_dlc_sets where profile_id=? and appid=923`, profile.ID); n != 0 {
+		t.Fatalf("listed rows after no-achievements sync = %d, want 0", n)
+	}
+}
+
+// The legacy path writes one group-0 entry and so clears the app's listed rows (it has no ownership answer for DLC).
+func TestFullSyncLegacyPathClearsUnownedListing(t *testing.T) {
+	paths := testPaths(t)
+	repo := openTestRepository(t, paths)
+	profile := testProfile(t, repo)
+	if err := repo.SaveGameSync(repository.GameSyncUpdate{
+		ProfileID: profile.ID, AppID: 924, Name: "Legacy Listing", PlaytimeForever: 10, HasAchievements: true,
+		AchievementStatus: "ok", SyncedAt: "2026-01-01T00:00:00Z",
+		UnownedSets:      []repository.UnownedSetUpdate{{GroupID: 1, DLCAppID: 9241, Name: "Old Pack", TotalAchievements: 2}},
+		UnownedSetsKnown: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 924, Name: "Legacy Listing", PlaytimeForever: 10}})
+	fake.schema[924] = []string{"ACH_ONE"}
+	fake.player[924] = map[string]bool{"ACH_ONE": true}
+	fake.global[924] = map[string]float64{"ACH_ONE": 50}
+	fake.gameFailure[924] = gameFailure{status: http.StatusNotFound}
+	runFullSyncOK(t, repo, fake, profile)
+
+	if n := faultInt(t, paths, `select count(*) from profile_unowned_dlc_sets where profile_id=? and appid=924`, profile.ID); n != 0 {
+		t.Fatalf("listed rows after legacy sync = %d, want 0", n)
+	}
+	if state := requireProfileGame(t, repo, profile.ID, 924, 0); !state.Exists {
+		t.Fatalf("legacy base entry = %#v, want stored", state)
+	}
+}
+
+// Regression: a transient empty groups answer does not flip a stored owned DLC set to dlc_not_owned. The set has no
+// unlocks, so only the group answer shows it owned; without that answer it stays in Not completed, out of Discovery.
+func TestFullSyncEmptyGroupsKeepsStoredOwnedDLCSet(t *testing.T) {
+	paths := testPaths(t)
+	repo := openTestRepository(t, paths)
+	profile := testProfile(t, repo)
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 930, Name: "Owned Empty Set", PlaytimeForever: 10}})
+	fake.gameBody[930] = gameJSON(
+		[]groupFixture{{id: 0}, {id: 1, name: "Season Pass", dlc: 9301}},
+		[]achFixture{{name: "BASE", key: 1, group: 0}, {name: "DLC_1", key: 2, group: 1}},
+	)
+	fake.userBody[930] = userJSON([]int64{1}, []int64{0, 1})
+	runFullSyncOK(t, repo, fake, profile)
+	if set := requireProfileGame(t, repo, profile.ID, 930, 1); !set.Exists || set.DLCNotOwned {
+		t.Fatalf("owned DLC set = %#v, want stored and not dlc_not_owned", set)
+	}
+
+	fake.userBody[930] = userJSON([]int64{}, []int64{})
+	runFullSyncOK(t, repo, fake, profile)
+	set := requireProfileGame(t, repo, profile.ID, 930, 1)
+	if !set.Exists || set.DLCNotOwned {
+		t.Fatalf("DLC set after empty groups = %#v, want stored and not dlc_not_owned", set)
+	}
+	if n := faultInt(t, paths, `select dlc_not_owned from profile_games where profile_id=? and appid=930 and groupid=1`, profile.ID); n != 0 {
+		t.Fatalf("stored dlc_not_owned after empty groups = %d, want 0", n)
+	}
+	if card := setCard(t, repo, profile.ID, 930, 1); card.DLCNotOwned {
+		t.Fatalf("card after empty groups = %#v, want owned", card)
+	}
+	suggestions, err := repo.GameCards(profile.ID, "suggestions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cardsForApp(suggestions, 930)) != 2 {
+		t.Fatalf("suggestions for app 930 = %#v, want base and DLC set", cardsForApp(suggestions, 930))
+	}
+	if _, ok := discoveryCardByKey(t, repo, profile.ID, "930:1"); ok {
+		t.Fatal("owned DLC set listed in Discovery after empty groups")
+	}
+}
+
+// A DLC-bound set with no countable achievement (all archived, or none), not owned, lists nothing: no listed row, no
+// entry, so Discovery has nothing to show for it.
+func TestFullSyncUnownedDLCSetWithoutCountableAchievementsListsNothing(t *testing.T) {
+	cases := map[string][]achFixture{
+		"all archived":    {{name: "OLD_1", key: 2, group: 1, archived: true}},
+		"no achievements": nil,
+	}
+	for name, setAchievements := range cases {
+		t.Run(name, func(t *testing.T) {
+			paths := testPaths(t)
+			repo := openTestRepository(t, paths)
+			profile := testProfile(t, repo)
+			fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 935, Name: "Empty Unowned Set", PlaytimeForever: 10}})
+			fake.gameBody[935] = gameJSON(
+				[]groupFixture{{id: 0}, {id: 1, name: "Season Pass", dlc: 9351}},
+				append([]achFixture{{name: "BASE", key: 1, group: 0}}, setAchievements...),
+			)
+			fake.userBody[935] = userJSON([]int64{1}, []int64{0})
+			runFullSyncOK(t, repo, fake, profile)
+
+			if n := faultInt(t, paths, `select count(*) from profile_unowned_dlc_sets where profile_id=? and appid=935`, profile.ID); n != 0 {
+				t.Fatalf("listed rows = %d, want 0", n)
+			}
+			if state := requireProfileGame(t, repo, profile.ID, 935, 1); state.Exists {
+				t.Fatalf("set state = %#v, want no entry", state)
+			}
+			if _, ok := discoveryCardByKey(t, repo, profile.ID, "935:1"); ok {
+				t.Fatal("set without countable achievements listed in Discovery")
+			}
+		})
 	}
 }

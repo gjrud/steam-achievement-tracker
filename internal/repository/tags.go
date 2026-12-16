@@ -201,10 +201,11 @@ func (i tagInserter) issueTags(f gameTagFacts) error {
 }
 
 // issueTagCandidates lists the issue tags of an entry. Completed entries get no new-achievements or DLC-missing
-// tags: the stored flags stay, but they only describe entries that are still incomplete.
+// tags: the stored flags stay, but they only describe entries that are still incomplete. An unowned DLC set gets no
+// new-achievements tag either; its stored newly_incomplete flag stays, so the tag returns once the DLC is owned.
 func issueTagCandidates(f gameTagFacts) []tagCandidate {
 	tags := make([]tagCandidate, 0, 5)
-	if f.isCompleted == 0 && f.newlyIncomplete == 1 {
+	if f.isCompleted == 0 && f.newlyIncomplete == 1 && !f.notOwned() {
 		tags = append(tags, tagCandidate{name: "new_achievements_added", reason: "new achievements added, not completed"})
 	}
 	if f.isCompleted == 0 && f.missingDLC == 1 {

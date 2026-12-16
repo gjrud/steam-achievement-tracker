@@ -1,7 +1,11 @@
-// Filter chip order, shared by the Not completed and Completed views and by the tags on every card. The progress tags
+// Card tag order, shared by the Not completed and Completed views and by the tags on every card. The progress tags
 // come first, then the neutral-toned tags, adjacent after untouched (unvetted, no_achievements, set, dlc); the
 // danger-toned tags follow (dlc_not_owned, missing_achievements_in_dlc, missing_cover_art, sync_warning).
-export const suggestionTagOptions = ['new_achievements_added', 'almost_there', 'in_progress', 'untouched', 'unvetted', 'no_achievements', 'set', 'dlc', 'dlc_not_owned', 'missing_achievements_in_dlc', 'missing_cover_art', 'sync_warning']
+const cardTagOrder = ['new_achievements_added', 'almost_there', 'in_progress', 'untouched', 'unvetted', 'no_achievements', 'set', 'dlc', 'dlc_not_owned', 'missing_achievements_in_dlc', 'missing_cover_art', 'sync_warning']
+
+// Filter chips. dlc_not_owned has no chip: the backend keeps unowned DLC sets out of Not completed, so no chip view
+// holds one. It is still ordered on any card that carries it.
+export const suggestionTagOptions = cardTagOrder.filter((tag) => tag !== 'dlc_not_owned')
 
 // Issue tags that describe an incomplete entry. Completed cards never show them, even if a stored tag is present.
 const incompleteOnlyTags = ['new_achievements_added', 'missing_achievements_in_dlc']
@@ -10,8 +14,8 @@ const incompleteOnlyTags = ['new_achievements_added', 'missing_achievements_in_d
 // Unknown tags all share the last rank, so a stable sort keeps their original relative order.
 function tagRank(tag) {
   if (tag === 'completed') return -1
-  const index = suggestionTagOptions.indexOf(tag)
-  return index === -1 ? suggestionTagOptions.length : index
+  const index = cardTagOrder.indexOf(tag)
+  return index === -1 ? cardTagOrder.length : index
 }
 
 // gameTags lists the tags shown on a card and used for filtering. 'set' is derived for every non-base achievement

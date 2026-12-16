@@ -1,7 +1,10 @@
-import {cleanup, render, screen} from '@testing-library/svelte'
+import {cleanup, fireEvent, render, screen} from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import {afterEach, describe, expect, test, vi} from 'vitest'
 import DashboardShell from './DashboardShell.svelte'
+import {formatPlaytime, integer, pct} from '../format.js'
+import {cardProgress, completionLabel, gameTitle, gameWarning, hasAchievements, missingAvgUnlockLabel, shouldShowSyncErrorMessage} from '../game.js'
+import {gameTags, tagLabel, tagTone, toneClass} from '../tag.js'
 
 afterEach(() => {
   cleanup()
@@ -106,5 +109,136 @@ describe('DashboardShell search clear button', () => {
 
     expect(screen.queryByPlaceholderText('Search games in this view')).not.toBeInTheDocument()
     expect(clearButton()).not.toBeInTheDocument()
+  })
+})
+
+describe('DashboardShell Discovery view', () => {
+  const card = (overrides = {}) => ({
+    appid: 4000,
+    groupId: 1,
+    entryKey: '4000:1',
+    name: 'PowerWash Simulator 2 – Pack',
+    setName: 'Pack',
+    gameName: 'PowerWash Simulator 2',
+    dlcAppId: 4173830,
+    coverKind: '',
+    coverUrl: '',
+    playtimeForever: 620,
+    totalAchievements: 12,
+    globalAvgPercent: 59.4,
+    completedSets: 2,
+    ...overrides
+  })
+  // The real helpers App passes to the shell, so Discovery cards render exactly like the other views.
+  const realShell = (overrides = {}) => shellProps({
+    gameTitle, gameWarning, formatPlaytime, toneClass, tagTone, tagLabel, integer, pct, cardProgress, completionLabel,
+    missingAvgUnlockLabel, hasAchievements, shouldShowSyncErrorMessage,
+    activeView: 'discovery',
+    ...overrides
+  })
+  const bodyOf = (article) => [...article.querySelector('.game-body').children].map((el) => el.tagName.toLowerCase() + (el.className ? `.${el.className}` : ''))
+
+  test('renders each Discovery entry through GameCard under the Discovery heading and intro line', () => {
+    render(DashboardShell, {props: realShell({
+      filteredDiscovery: [card(), card({appid: 5000, groupId: 2, entryKey: '5000:2', name: 'Other Pack', gameName: 'Other Game', globalAvgPercent: null, playtimeForever: 0})]
+    })})
+
+    expect(screen.getByRole('heading', {name: 'Discovery'})).toBeInTheDocument()
+    expect(screen.getByText("DLC achievement sets you don't own, ranked by completed sets in the game, playtime and global completion rate.")).toBeInTheDocument()
+    expect(screen.getByRole('heading', {name: 'PowerWash Simulator 2 – Pack'})).toBeInTheDocument()
+    expect(screen.getByRole('heading', {name: 'Other Pack'})).toBeInTheDocument()
+    expect(screen.queryByText('PowerWash Simulator 2')).not.toBeInTheDocument()
+    expect(screen.getByText('2 results')).toBeInTheDocument()
+  })
+
+  test('a card shows chips Set, DLC, Not owned in tag order, an empty bar, 0 / N with playtime and one missing-avg line', () => {
+    render(DashboardShell, {props: realShell({filteredDiscovery: [card()]})})
+
+    const article = screen.getByRole('heading', {name: 'PowerWash Simulator 2 – Pack'}).closest('article')
+    const chips = [...article.querySelectorAll('.tag-list .tag')]
+    expect(chips.map((chip) => chip.textContent)).toEqual(['Set', 'DLC', 'Not owned'])
+    expect(chips.map((chip) => chip.className)).toEqual(['tag tone-neutral', 'tag tone-neutral', 'tag tone-danger'])
+    expect(article.querySelector('.progress')).toHaveAttribute('aria-label', '0 / 12')
+    expect(article.querySelector('.progress span')).toHaveTextContent('0%')
+    expect(article.querySelector('.bar').getAttribute('style')).toContain('width: 0%')
+    expect([...article.querySelector('.meta').children].map((el) => el.textContent)).toEqual(['0 / 12', '10h 20m'])
+    expect(screen.getAllByText(/Missing avg unlock/)).toHaveLength(1)
+    expect(screen.getByText('Missing avg unlock: 59.4%')).toBeInTheDocument()
+    expect(bodyOf(article)).toEqual(['h3', 'div.tag-list', 'div.progress', 'div.meta', 'p.missing'])
+    expect(screen.queryByText(/sets? completed/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Global avg/)).not.toBeInTheDocument()
+  })
+
+  test('omits the missing-avg line when the global rate is unknown', () => {
+    render(DashboardShell, {props: realShell({filteredDiscovery: [card({globalAvgPercent: null})]})})
+
+    const article = screen.getByRole('article')
+    expect(screen.queryByText(/Missing avg unlock/)).not.toBeInTheDocument()
+    expect(bodyOf(article)).toEqual(['h3', 'div.tag-list', 'div.progress', 'div.meta'])
+  })
+
+  test('shows a whole-number rate without a decimal', () => {
+    render(DashboardShell, {props: realShell({filteredDiscovery: [card({globalAvgPercent: 40})]})})
+
+    expect(screen.getByText('Missing avg unlock: 40%')).toBeInTheDocument()
+  })
+
+  test('uses the cover image, landscape for header and main kinds', () => {
+    const {unmount} = render(DashboardShell, {props: realShell({filteredDiscovery: [card({coverUrl: 'https://cdn.example/header.jpg', coverKind: 'header'})]})})
+
+    const cover = screen.getByRole('article').querySelector('.cover')
+    expect(cover).toHaveClass('cover-landscape')
+    expect(cover.getAttribute('style')).toContain('https://cdn.example/header.jpg')
+    expect(cover.querySelector('img')).toHaveAttribute('src', 'https://cdn.example/header.jpg')
+    unmount()
+
+    render(DashboardShell, {props: realShell({filteredDiscovery: [card({coverUrl: 'https://cdn.example/portrait.jpg', coverKind: 'library'})]})})
+    expect(screen.getByRole('article').querySelector('.cover')).not.toHaveClass('cover-landscape')
+  })
+
+  test('falls back to the title initial and Missing cover without a cover URL', () => {
+    render(DashboardShell, {props: realShell({filteredDiscovery: [card({name: 'zeta pack'})]})})
+
+    const placeholder = screen.getByRole('article').querySelector('.cover-placeholder')
+    expect(placeholder).toHaveTextContent('Z')
+    expect(placeholder).toHaveTextContent('Missing cover')
+  })
+
+  test('right click on a card does nothing (default prevented, no menu action)', async () => {
+    const onOpenGameMenu = vi.fn()
+    render(DashboardShell, {props: realShell({filteredDiscovery: [card()], onOpenGameMenu})})
+
+    const notPrevented = await fireEvent.contextMenu(screen.getByRole('article'))
+
+    expect(notPrevented).toBe(false)
+    expect(onOpenGameMenu).not.toHaveBeenCalled()
+  })
+
+  test('shows the empty state when there are no unowned DLC sets', () => {
+    render(DashboardShell, {props: shellProps({activeView: 'discovery', filteredDiscovery: []})})
+
+    expect(screen.getByText('No unowned DLC with achievements found.')).toBeInTheDocument()
+    expect(screen.queryByText('No matching games.')).not.toBeInTheDocument()
+  })
+
+  test('shows the no-results state when the search filters every card out', () => {
+    render(DashboardShell, {props: shellProps({activeView: 'discovery', filteredDiscovery: [], viewFiltered: true, viewSearch: 'zzz'})})
+
+    expect(screen.getByText('No matching games.')).toBeInTheDocument()
+    expect(screen.queryByText('No unowned DLC with achievements found.')).not.toBeInTheDocument()
+  })
+
+  test('shows the search box but no tag filter panel', () => {
+    render(DashboardShell, {props: shellProps({
+      activeView: 'discovery',
+      filteredDiscovery: [card()],
+      visibleTagFilterOptions: ['dlc'],
+      tagFilterCounts: {dlc: 1},
+      tagFilterGames: [card()]
+    })})
+
+    expect(searchBox()).toBeInTheDocument()
+    expect(screen.queryByLabelText('Filter not completed games by tag')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Filter completed games by tag')).not.toBeInTheDocument()
   })
 })
