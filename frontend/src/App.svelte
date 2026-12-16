@@ -621,7 +621,6 @@
 {#if contextMenu}
   <!-- Clicks inside the menu stop here, so the window click-away handler never closes it. -->
   <div bind:this={contextMenuEl} class="context-menu" role="menu" tabindex="-1" style={`left: ${contextMenu.left}px; top: ${contextMenu.top}px; visibility: ${contextMenu.ready ? 'visible' : 'hidden'};`} onclick={(event) => event.stopPropagation()} onkeydown={(event) => { event.stopPropagation(); if (event.key === 'Escape') closeGameMenu() }}>
-    <p>{gameTitle(contextMenu.game)}</p>
     {#if activeView === 'suggestions'}
       <button type="button" onclick={() => runGameAction('previously-completed')} disabled={gameActionLoading}>{contextMenu.game.manualWasCompleted ? 'Clear previously completed flag' : 'Mark as previously completed'}</button>
       <button type="button" onclick={() => runGameAction('toggle-dlc')} disabled={gameActionLoading}>{contextMenu.game.missingAchievementsInDLC ? 'Clear DLC-missing flag' : 'Flag missing achievements in DLC'}</button>

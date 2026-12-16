@@ -1807,16 +1807,6 @@
     box-shadow: 0 18px 55px rgba(0, 0, 0, 0.42);
   }
 
-  .context-menu p {
-    margin: 6px 8px 8px;
-    color: #dbe9f6;
-    font-size: 13px;
-    font-weight: 800;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
   .context-menu button {
     width: 100%;
     display: block;

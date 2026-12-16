@@ -1507,6 +1507,17 @@ describe('App card menu mouse behaviour', () => {
     expect(items().map((item) => item.textContent)).toEqual([MARK, FLAG, NOT_INTERESTED, DISABLE])
   })
 
+  test('the menu shows no game title, only action buttons', async () => {
+    await renderDashboard()
+
+    await openHadesMenu()
+
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).queryByText('Hades')).not.toBeInTheDocument()
+    expect(menu.children.length).toBeGreaterThan(0)
+    expect(Array.from(menu.children).every((child) => child.tagName === 'BUTTON')).toBe(true)
+  })
+
   test('a right click opens the menu at the pointer', async () => {
     await renderDashboard()
 
@@ -1517,14 +1528,11 @@ describe('App card menu mouse behaviour', () => {
   })
 
   // The container's click handler stops the click here, so the window's click-away (closeGameMenu) does not close the menu.
-  test('a click on the menu title or its padding keeps the menu open', async () => {
+  test('a click on the menu padding keeps the menu open', async () => {
     const user = userEvent.setup()
     await renderDashboard()
     await openHadesMenu()
     const menu = await screen.findByRole('menu')
-
-    await user.click(within(menu).getByText('Hades'))
-    expect(screen.getByRole('menu')).toBeInTheDocument()
 
     await user.click(menu)
     expect(screen.getByRole('menu')).toBeInTheDocument()
@@ -1541,15 +1549,23 @@ describe('App card menu mouse behaviour', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
+  // Hades and Vampire Survivors menus have identical labels, so the action must be checked against the appid it ran for.
   test('a right click on card B while card A\'s menu is open moves the menu to B', async () => {
-    await renderDashboard()
-    await openHadesMenu()
+    const disable = vi.fn(async () => dashboardState())
+    const user = userEvent.setup()
+    await renderDashboard({DisableGame: disable})
+    await fireEvent.contextMenu(hadesCard(), {clientX: 100, clientY: 200})
     await screen.findByRole('menu')
+    await waitFor(() => expect([screen.getByRole('menu').style.left, screen.getByRole('menu').style.top]).toEqual(['100px', '200px']))
 
-    await fireEvent.contextMenu(vampireCard())
+    await fireEvent.contextMenu(vampireCard(), {clientX: 300, clientY: 400})
 
-    expect(await screen.findByRole('menu')).toHaveTextContent('Vampire Survivors')
     expect(screen.getAllByRole('menu')).toHaveLength(1)
+    await waitFor(() => expect([screen.getByRole('menu').style.left, screen.getByRole('menu').style.top]).toEqual(['300px', '400px']))
+    await user.click(await screen.findByRole('button', {name: DISABLE}))
+
+    expect(disable).toHaveBeenCalledWith(2, 0)
+    expect(disable).not.toHaveBeenCalledWith(1, 0)
   })
 
   test('a right click on the same card while its menu is open moves the menu to the pointer instead of closing it', async () => {
@@ -1585,16 +1601,16 @@ describe('App card menu mouse behaviour', () => {
     let finish
     const user = userEvent.setup()
     await renderDashboard({MarkGamePreviouslyCompleted: vi.fn(() => new Promise((resolve) => (finish = resolve)))})
-    await openHadesMenu()
+    await fireEvent.contextMenu(hadesCard(), {clientX: 100, clientY: 200})
+    const menu = await screen.findByRole('menu')
+    await waitFor(() => expect([menu.style.left, menu.style.top]).toEqual(['100px', '200px']))
     await user.click(await screen.findByRole('button', {name: MARK}))
-    const menu = screen.getByRole('menu')
 
-    await fireEvent.contextMenu(vampireCard())
+    await fireEvent.contextMenu(vampireCard(), {clientX: 300, clientY: 400})
 
     expect(screen.getAllByRole('menu')).toHaveLength(1)
     expect(screen.getByRole('menu')).toBe(menu)
-    expect(menu).toHaveTextContent('Hades')
-    expect(menu).not.toHaveTextContent('Vampire Survivors')
+    expect([menu.style.left, menu.style.top]).toEqual(['100px', '200px'])
     finish(dashboardState())
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
   })
