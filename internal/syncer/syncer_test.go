@@ -528,9 +528,10 @@ func TestFullSyncWritesOneEntryPerEligibleSet(t *testing.T) {
 
 	result := runFullSyncOK(t, repo, fake, profile)
 	requireSyncResult(t, result, expectedSyncResult{status: "success", total: 1, synced: 1, failed: 0})
+	// The unowned DLC set (group 2) is new on a first scan, so it is not added: only base and owned DLC remain.
 	entries := cardsForApp(allCards(t, repo, profile.ID), 300)
-	if len(entries) != 3 {
-		t.Fatalf("entries for app 300 = %#v, want base + owned DLC set + unowned DLC set", entries)
+	if len(entries) != 2 {
+		t.Fatalf("entries for app 300 = %#v, want base + owned DLC set (unowned DLC set not added)", entries)
 	}
 	base := findCard(t, entries, 0)
 	if base.TotalAchievements != 2 || base.UnlockedAchievements != 2 || !base.IsCompleted {
@@ -540,14 +541,11 @@ func TestFullSyncWritesOneEntryPerEligibleSet(t *testing.T) {
 	if owned.TotalAchievements != 1 || owned.UnlockedAchievements != 0 || owned.DLCAppID != 301 || owned.EntryKey != "300:1" || owned.DLCNotOwned {
 		t.Fatalf("owned DLC entry = %#v, want 0/1 with DLC 301 and not flagged", owned)
 	}
-	unowned := findCard(t, entries, 2)
-	if !unowned.DLCNotOwned || unowned.DLCAppID != 302 || unowned.TotalAchievements != 1 || !hasTag(unowned.Tags, "dlc_not_owned") {
-		t.Fatalf("unowned DLC entry = %#v, want DLC 302 flagged DLCNotOwned with dlc_not_owned tag", unowned)
-	}
-	// Unowned DLC achievements stay out of the available total: base 2 + owned DLC 1.
+	// Only the stored entries are counted: base 2 + owned DLC 1.
 	requireSummaryCounts(t, repo, profile.ID, summaryCounts{owned: 1, achievements: 3, unlocked: 2})
 }
 
+// An unowned DLC set of a first scan is not added. Once the DLC is bought, the next sync adds it as a new set.
 func TestFullSyncDLCNotOwnedFlipsWhenDLCIsBought(t *testing.T) {
 	repo := testRepository(t)
 	profile := testProfile(t, repo)
@@ -559,14 +557,8 @@ func TestFullSyncDLCNotOwnedFlipsWhenDLCIsBought(t *testing.T) {
 	fake.userBody[320] = userJSON([]int64{1}, []int64{0})
 
 	runFullSyncOK(t, repo, fake, profile)
-	before := findCard(t, cardsForApp(allCards(t, repo, profile.ID), 320), 1)
-	if !before.DLCNotOwned || !hasTag(before.Tags, "dlc_not_owned") {
-		t.Fatalf("DLC set before purchase = %#v, want DLCNotOwned with tag", before)
-	}
-	for _, tag := range []string{"in_progress", "almost_there", "untouched"} {
-		if hasTag(before.Tags, tag) {
-			t.Fatalf("unowned DLC tags = %v, want no %s", before.Tags, tag)
-		}
+	if cards := cardsForApp(allCards(t, repo, profile.ID), 320); len(cards) != 1 || cards[0].GroupID != 0 {
+		t.Fatalf("cards before purchase = %#v, want base entry only (unowned DLC set not added)", cards)
 	}
 
 	fake.userBody[320] = userJSON([]int64{1}, []int64{0, 1})
@@ -574,6 +566,9 @@ func TestFullSyncDLCNotOwnedFlipsWhenDLCIsBought(t *testing.T) {
 	after := findCard(t, cardsForApp(allCards(t, repo, profile.ID), 320), 1)
 	if after.DLCNotOwned || hasTag(after.Tags, "dlc_not_owned") {
 		t.Fatalf("DLC set after purchase = %#v, want owned without dlc_not_owned", after)
+	}
+	if !after.NewlyIncomplete || !hasTag(after.Tags, "new_achievements_added") {
+		t.Fatalf("DLC set after purchase = %#v, want new set flagged new_achievements_added", after)
 	}
 }
 
@@ -743,7 +738,8 @@ func TestFullSyncFetchesDLCCoverOnlyWhenStale(t *testing.T) {
 	}
 }
 
-func TestFullSyncFetchesCoverForUnownedDLCSet(t *testing.T) {
+// An unowned DLC set that is not stored is not added, so no cover is requested for its DLC id.
+func TestFullSyncSkipsCoverForUnownedDLCSet(t *testing.T) {
 	paths := testPaths(t)
 	repo := openTestRepository(t, paths)
 	profile := testProfile(t, repo)
@@ -759,17 +755,14 @@ func TestFullSyncFetchesCoverForUnownedDLCSet(t *testing.T) {
 
 	result := runServiceOK(t, serviceWithImages(t, repo, fake, paths), profile)
 	requireSyncResult(t, result, expectedSyncResult{status: "success", total: 1, synced: 1, failed: 0})
-	// The unowned DLC set is shown, so its cover is fetched like any other DLC set's.
-	if got := fake.count("store", 711); got != 1 {
-		t.Fatalf("store lookups for unowned DLC = %d, want 1", got)
+	if got := fake.count("store", 711); got != 0 {
+		t.Fatalf("store lookups for unowned DLC = %d, want 0 (set not added)", got)
 	}
-	cards := cardsForApp(allCards(t, repo, profile.ID), 710)
-	if len(cards) != 2 {
-		t.Fatalf("cards = %#v, want base entry and unowned DLC entry", cards)
+	if _, ok, err := repo.GetCover(711); err != nil || ok {
+		t.Fatalf("cover row for unowned DLC: ok=%v err=%v, want no row", ok, err)
 	}
-	dlcCard := findCard(t, cards, 1)
-	if !dlcCard.DLCNotOwned || !strings.HasPrefix(dlcCard.CoverURL, "/game-covers/711/hero_capsule.jpg?v=") {
-		t.Fatalf("unowned DLC card = %#v, want flagged card with hero cover", dlcCard)
+	if cards := cardsForApp(allCards(t, repo, profile.ID), 710); len(cards) != 1 || cards[0].GroupID != 0 {
+		t.Fatalf("cards = %#v, want base entry only", cards)
 	}
 }
 
@@ -1223,7 +1216,7 @@ func TestBuildSetEntriesPowerWashSimulatorDLCOwned(t *testing.T) {
 	}
 }
 
-func TestBuildSetEntriesPowerWashSimulatorDLCNotOwnedIsShownFlagged(t *testing.T) {
+func TestBuildSetEntriesPowerWashSimulatorDLCNotOwnedIsReturnedFlagged(t *testing.T) {
 	game := pws2Game()
 	user := steam.UserAchievements{Unlocked: unlockedKeys(keysBetween(1, 40)...), Groups: groupSet(0, 1)}
 

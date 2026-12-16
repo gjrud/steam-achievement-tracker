@@ -460,6 +460,9 @@ func (s *Service) saveGameWithoutAchievements(ctx context.Context, profile repos
 
 // saveEntries writes one successful game sync with the given entries, then refreshes the covers they show.
 // Entries may be empty (game has achievements but none is eligible); that prunes all entries of the game.
+// An entry flagged DLCNotOwned is written only when it is already stored for the profile: a DLC set the profile
+// does not own is not added, so it gets no row, snapshot, tag or cover. Skipped entries are left out of every
+// later step, and a stored unowned entry keeps its row and is updated as before.
 func (s *Service) saveEntries(ctx context.Context, profile repository.Profile, game steam.OwnedGame, entries []setEntry, now string) error {
 	// Read once, before SaveGameSync writes: a game with no snapshot yet is a first scan, so none of its sets is new.
 	// Placeholder rows from SaveGameWarning do not count, and entries pruned earlier do (see HasSyncedEntries).
@@ -468,15 +471,21 @@ func (s *Service) saveEntries(ctx context.Context, profile repository.Profile, g
 		return err
 	}
 	sets := make([]repository.SetSyncUpdate, 0, len(entries))
+	written := make([]setEntry, 0, len(entries))
 	for _, entry := range entries {
 		prev, err := s.Repo.ProfileGame(profile.ID, game.AppID, entry.GroupID)
 		if err != nil {
 			return err
 		}
+		// An unowned DLC set that is not stored yet is not added; it is added on a sync where the DLC is owned.
+		if entry.DLCNotOwned && !prev.Exists {
+			continue
+		}
 		// A new set: the game was scanned before, and this set has neither a row nor a snapshot. HasHistory keeps a
 		// set that was pruned and comes back from being treated as new.
 		newSet := known && !prev.Exists && !prev.HasHistory
 		sets = append(sets, setSyncUpdate(entry, prev, newSet))
+		written = append(written, entry)
 	}
 	update := repository.GameSyncUpdate{
 		ProfileID: profile.ID, AppID: game.AppID, Name: game.Name, PlaytimeForever: game.PlaytimeForever,
@@ -485,7 +494,7 @@ func (s *Service) saveEntries(ctx context.Context, profile repository.Profile, g
 	if err := s.Repo.SaveGameSync(update); err != nil {
 		return err
 	}
-	s.refreshCovers(ctx, game, coverImageAppIDs(game.AppID, entries))
+	s.refreshCovers(ctx, game, coverImageAppIDs(game.AppID, written))
 	return nil
 }
 
@@ -502,8 +511,9 @@ type setEntry struct {
 
 // buildSetEntries applies the set eligibility rules to a game schema and a player's unlocks.
 // A set is an entry when it is present, public, not developer-only and not archived, and has at least one
-// non-archived achievement. DLC ownership does not hide a set: a DLC-bound set (groupid != 0, dlcappid != 0)
-// the player does not own is still an entry, flagged DLCNotOwned.
+// non-archived achievement. DLC ownership does not hide a set here: a DLC-bound set (groupid != 0, dlcappid != 0)
+// the player does not own is returned flagged DLCNotOwned. saveEntries then skips such a set unless it is already
+// stored for the profile, so an unowned DLC set that is new is not added.
 // A DLC group counts as owned when it is present in the user response or the player has any unlocked
 // achievement in it. Achievements whose groupid has no set metadata get a default set (see withDefaultSets).
 // Totals count non-archived achievements only. Archived achievements are kept in the entry records.
