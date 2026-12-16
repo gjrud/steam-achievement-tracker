@@ -58,7 +58,7 @@ Build DSNs only through `sqliteDSN`. Do not concatenate paths into DSN strings (
 
 ### Mechanism
 
-- `migrations` is an ordered slice of `migration{version, name, sql, compact}` in `db.go`. Currently five entries: `{version: 1, name: "initial_schema", sql: initialSchemaSQL}`, `{version: 2, name: "cover_cached_flag", sql: coverCachedFlagSQL, compact: true}`, `{version: 3, name: "rewrite_stored_sync_text", sql: rewriteStoredSyncTextSQL, compact: true}`, `{version: 4, name: "add_lookup_indexes_and_prune_snapshots", sql: lookupIndexesAndPruneSnapshotsSQL}` and `{version: 5, name: "unowned_dlc_sets", sql: unownedDLCSetsSQL}`.
+- `migrations` is an ordered slice of `migration{version, name, sql, compact}` in `db.go`. Currently six entries: `{version: 1, name: "initial_schema", sql: initialSchemaSQL}`, `{version: 2, name: "cover_cached_flag", sql: coverCachedFlagSQL, compact: true}`, `{version: 3, name: "rewrite_stored_sync_text", sql: rewriteStoredSyncTextSQL, compact: true}`, `{version: 4, name: "add_lookup_indexes_and_prune_snapshots", sql: lookupIndexesAndPruneSnapshotsSQL}`, `{version: 5, name: "unowned_dlc_sets", sql: unownedDLCSetsSQL}` and `{version: 6, name: "not_interested_flag", sql: notInterestedFlagSQL}`.
 - `latestVersion()` is the maximum `version` in that slice. A fully migrated database has `user_version = latestVersion()` and a `schema_migrations` row for every version.
 - `schema_migrations(version integer primary key, name text not null, applied_at text not null)` is created by `ensureMigrationsTable` inside the migration transaction (`CREATE TABLE IF NOT EXISTS`). `applied_at` is UTC RFC3339.
 - `inspectSchema` reads `PRAGMA user_version`, whether `schema_migrations` exists, whether any user table exists, and `max(version)` from `schema_migrations` (0 if absent). A failed query is returned as an error, never read as "absent": `tableExists` and `hasUserTables` return `(bool, error)`, and a database whose check fails is not treated as empty (which would skip the backup and run the baseline over existing data). The user-table check is `name not like 'sqlite_%'`. In SQL `LIKE`, `_` is a one-character wildcard, so the pattern also excludes names that start with `sqlite` followed by any single character; `LIKE` matching is ASCII case-insensitive. No table in the schema is affected.
@@ -94,7 +94,8 @@ Build DSNs only through `sqliteDSN`. Do not concatenate paths into DSN strings (
   2. Create the lookup indexes (`lookupIndexesSQL`, `CREATE INDEX IF NOT EXISTS`), listed under [Lookup indexes](#lookup-indexes-migration-4).
 - Not compact: there is no `VACUUM` at startup. The pruned rows stay in free pages in the file until a later `VACUUM` or reuse. The data is not sensitive and nothing reads it.
 - Migration 5 `unowned_dlc_sets` (`unownedDLCSetsSQL`, not compact) creates `profile_unowned_dlc_sets` and its two indexes (see [`profile_unowned_dlc_sets`](#profile_unowned_dlc_sets)). It is additive: no existing row changes, and no `profile_games`, `game_snapshots` or tag row is created. The table starts empty and fills on the next game sync of each app.
-- Downgrade is not supported. A database at version 5 is refused by older builds with the "newer than this build supports" error. The pre-upgrade backup for migration 5 is at version 4. Restoring the backup taken before migration 4 (version 3, opened by a build that reads version 3) is the only way back to the full snapshot history.
+- Migration 6 `not_interested_flag` (`notInterestedFlagSQL`, not compact) adds `profile_game_flags.not_interested integer not null default 0`. It is additive: existing flag rows read 0, and no `profile_games`, `game_snapshots` or tag row is created or changed. The `ALTER TABLE` runs once; the migration is recorded in `schema_migrations` like the others.
+- Downgrade is not supported. A database at version 6 is refused by older builds with the "newer than this build supports" error. The pre-upgrade backup for migration 6 is at version 5. The pre-upgrade backup for migration 5 is at version 4. Restoring the backup taken before migration 4 (version 3, opened by a build that reads version 3) is the only way back to the full snapshot history.
 - Timing (development Linux machine, WAL): about 1 s at 1M snapshot rows for the prune and index SQL; about 1 s at 1M snapshot rows for `OpenAndMigrate`, including the pre-migration backup (`TestMigration4TimingAtOneMillionSnapshots`, run with `-v`). `OpenAndMigrate` runs during `ServiceStartup`, before the window opens.
 
 ### Backup before migration
@@ -123,7 +124,7 @@ Runs only when a migration is pending and the database already contains user tab
 
 ## Schema reference
 
-All tables are created by migration 1 (`initial_schema`), except `schema_migrations`, which `migrate` creates. Migration 2 changes only `cover_images` (its `path` column is replaced by `cached`). Migration 3 changes no columns; it rewrites the text in `profile_games.last_error` and `sync_runs.error`. Migration 4 changes no columns; it deletes older `game_snapshots` rows and adds indexes (see [Lookup indexes](#lookup-indexes-migration-4)). Migration 5 creates `profile_unowned_dlc_sets`, the only table added after migration 1. Columns are listed in definition order. "PK" is primary key; "FK" is foreign key. No `ON DELETE` or `ON UPDATE` actions are declared anywhere, so the default `NO ACTION` applies: deleting a referenced parent row fails while children exist. The repository deletes children first (see `ClearProfileData` in [repository.md](repository.md)). Besides primary keys, `NOT NULL` and foreign keys, the only uniqueness constraint is `UNIQUE` on `profiles.steam_id64`. There are no `CHECK` constraints.
+All tables are created by migration 1 (`initial_schema`), except `schema_migrations`, which `migrate` creates. Migration 2 changes only `cover_images` (its `path` column is replaced by `cached`). Migration 3 changes no columns; it rewrites the text in `profile_games.last_error` and `sync_runs.error`. Migration 4 changes no columns; it deletes older `game_snapshots` rows and adds indexes (see [Lookup indexes](#lookup-indexes-migration-4)). Migration 5 creates `profile_unowned_dlc_sets`, the only table added after migration 1. Migration 6 adds the `not_interested` column to `profile_game_flags`. Columns are listed in definition order. "PK" is primary key; "FK" is foreign key. No `ON DELETE` or `ON UPDATE` actions are declared anywhere, so the default `NO ACTION` applies: deleting a referenced parent row fails while children exist. The repository deletes children first (see `ClearProfileData` in [repository.md](repository.md)). Besides primary keys, `NOT NULL` and foreign keys, the only uniqueness constraint is `UNIQUE` on `profiles.steam_id64`. There are no `CHECK` constraints.
 
 ### `settings`
 
@@ -332,6 +333,7 @@ User flags and disables per entry. Kept by pruning, so flags survive when an ent
 | `disabled_reason` | text | yes | | | `manual` or `not_owned`. |
 | `created_at` | text | no | | | |
 | `updated_at` | text | no | | | |
+| `not_interested` | integer | no | | `0` | User flag "Not interested", added by migration 6. `ALTER TABLE` appends it, so it is the last column of a migrated database. A row may exist with no `profile_games` entry (a Discovery-listed set). Toggled by `ToggleNotInterested`. |
 
 Index: `idx_profile_game_flags_profile_disabled (profile_id, disabled)`.
 
@@ -495,6 +497,7 @@ erDiagram
         integer groupid PK
         integer manual_was_completed
         integer missing_achievements_in_dlc
+        integer not_interested
         integer disabled
         text disabled_reason
     }

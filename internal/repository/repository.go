@@ -80,7 +80,9 @@ type GameCard struct {
 	LastSyncedAt         *string  `json:"lastSyncedAt"`
 	ManualWasCompleted   bool     `json:"manualWasCompleted"`
 	MissingDLC           bool     `json:"missingAchievementsInDLC"`
-	DLCNotOwned          bool     `json:"dlcNotOwned"`
+	// NotInterested is the manual not-interested flag. It is true whenever the flag is set, completed cards included.
+	NotInterested bool `json:"notInterested"`
+	DLCNotOwned   bool `json:"dlcNotOwned"`
 	// Unvetted is true when the entry's app (base game, set or DLC set of it) is not in the profile's vetted list.
 	Unvetted       bool     `json:"unvetted"`
 	ManualDisabled bool     `json:"manuallyDisabled"`
@@ -109,6 +111,8 @@ type DiscoveryCard struct {
 	TotalAchievements int      `json:"totalAchievements"`
 	GlobalAvgPercent  *float64 `json:"globalAvgPercent"`
 	CompletedSets     int      `json:"completedSets"`
+	// NotInterested is the manual not-interested flag of the set's entry (the flag row may have no profile_games entry).
+	NotInterested bool `json:"notInterested"`
 }
 
 type Dashboard struct {
@@ -153,6 +157,7 @@ type ProfileGameState struct {
 	LastSyncedAt         *string
 	ManualWasCompleted   bool
 	MissingDLC           bool
+	NotInterested        bool
 	Disabled             bool
 	// DLCNotOwned is the stored dlc_not_owned flag of an existing entry (false when there is no row).
 	DLCNotOwned bool

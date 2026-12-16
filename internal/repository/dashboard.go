@@ -75,7 +75,8 @@ const discoveryCardsSQL = `with discovery as (
 	)
 	select d.appid, d.groupid, d.set_name, g.name, d.dlcappid, coalesce(po.playtime_forever,0), d.total_achievements, d.global_avg_percent,
 		(select count(*) from profile_games c where c.profile_id=d.profile_id and c.appid=d.appid and c.dlc_not_owned=0 and c.is_completed=1),
-		coalesce(ci.image_appid,0), coalesce(ci.kind,''), coalesce(ci.file_name,''), coalesce(ci.cached,0), ci.downloaded_at
+		coalesce(ci.image_appid,0), coalesce(ci.kind,''), coalesce(ci.file_name,''), coalesce(ci.cached,0), ci.downloaded_at,
+		coalesce(f.not_interested,0)
 	from discovery d
 		join games g on g.appid=d.appid
 		join profile_owned_games po on po.profile_id=d.profile_id and po.appid=d.appid
@@ -115,10 +116,12 @@ func (r *Repository) loadDiscoveryCards(profileID int64) ([]DiscoveryCard, error
 		var coverKind, coverFileName string
 		var cached int
 		var coverDownloadedAt sql.NullString
+		var notInterested int
 		if err := rows.Scan(&c.AppID, &c.GroupID, &setName, &gameName, &c.DLCAppID, &c.PlaytimeForever, &c.TotalAchievements, &avg,
-			&c.CompletedSets, &coverImageAppID, &coverKind, &coverFileName, &cached, &coverDownloadedAt); err != nil {
+			&c.CompletedSets, &coverImageAppID, &coverKind, &coverFileName, &cached, &coverDownloadedAt, &notInterested); err != nil {
 			return nil, err
 		}
+		c.NotInterested = notInterested == 1
 		c.GameName = gameName
 		c.SetName = setName
 		c.Name = DisplayName(gameName, setName, c.GroupID)
@@ -135,8 +138,8 @@ func (r *Repository) loadDiscoveryCards(profileID int64) ([]DiscoveryCard, error
 }
 
 // sortedDiscovery sorts the freshly loaded Discovery cards in place and returns them, or nil when there are none
-// (JSON null, as the other lists). Order: completed sets, then playtime, then global average (nil last), all
-// descending; then name and entry key ascending (lessByName).
+// (JSON null, as the other lists). Order: not-interested sets last, then completed sets, then playtime, then global
+// average (nil last), all descending; then name and entry key ascending (lessByName).
 func sortedDiscovery(cards []DiscoveryCard) []DiscoveryCard {
 	if len(cards) == 0 {
 		return nil
@@ -146,6 +149,13 @@ func sortedDiscovery(cards []DiscoveryCard) []DiscoveryCard {
 }
 
 func compareDiscovery(a, b DiscoveryCard) int {
+	// Not-interested sets go after all others (false before true); the rest of the order applies within each part.
+	switch {
+	case !a.NotInterested && b.NotInterested:
+		return -1
+	case a.NotInterested && !b.NotInterested:
+		return 1
+	}
 	if c := cmp.Compare(b.CompletedSets, a.CompletedSets); c != 0 {
 		return c
 	}
@@ -230,7 +240,7 @@ func (r *Repository) loadGameCards(profileID int64) ([]GameCard, error) {
 		coalesce(ci.image_appid,0), coalesce(ci.kind,''), coalesce(ci.file_name,''), coalesce(ci.cached,0), ci.downloaded_at,
 		g.has_achievements, g.achievement_status,
 		pg.total_achievements, pg.unlocked_achievements, pg.completion_percent, pg.missing_avg_unlock, pg.suggestion_score, pg.is_completed, pg.was_completed, pg.newly_incomplete, pg.sync_warning, pg.last_error, pg.last_error_at, pg.last_synced_at,
-		coalesce(f.manual_was_completed,0), coalesce(f.missing_achievements_in_dlc,0), coalesce(f.disabled,0), f.disabled_reason, pg.dlc_not_owned, coalesce(po.vetted,1)
+		coalesce(f.manual_was_completed,0), coalesce(f.missing_achievements_in_dlc,0), coalesce(f.not_interested,0), coalesce(f.disabled,0), f.disabled_reason, pg.dlc_not_owned, coalesce(po.vetted,1)
 		`+entryBaseFromSQL+`
 		`+coverJoinSQL+`
 		where pg.profile_id=?`, profileID)
@@ -277,14 +287,14 @@ func scanGameCard(scanner gameCardScanner, tagMap map[entryRef][]string) (GameCa
 	var coverDownloadedAt, lastErr, lastErrAt, lastSynced, flagDisabledReason sql.NullString
 	var setName string
 	var missing, score sql.NullFloat64
-	var has, completed, was, newly, warning, manual, dlc, flagDisabled, dlcNotOwned, vetted int
+	var has, completed, was, newly, warning, manual, dlc, notInterested, flagDisabled, dlcNotOwned, vetted int
 	if err := scanner.Scan(&c.AppID, &c.GroupID, &c.Name, &setName, &c.DLCAppID, &c.PlaytimeForever,
 		&coverImageAppID, &coverKind, &coverFileName, &coverCached, &coverDownloadedAt,
 		&has, &c.AchievementStatus, &c.TotalAchievements, &c.UnlockedAchievements, &c.CompletionPercent, &missing, &score, &completed, &was, &newly, &warning, &lastErr, &lastErrAt, &lastSynced,
-		&manual, &dlc, &flagDisabled, &flagDisabledReason, &dlcNotOwned, &vetted); err != nil {
+		&manual, &dlc, &notInterested, &flagDisabled, &flagDisabledReason, &dlcNotOwned, &vetted); err != nil {
 		return GameCard{}, err
 	}
-	applyGameCardScalars(&c, has, completed, was, newly, warning, manual, dlc, flagDisabled)
+	applyGameCardScalars(&c, has, completed, was, newly, warning, manual, dlc, notInterested, flagDisabled)
 	c.DLCNotOwned = dlcNotOwned == 1
 	c.Unvetted = vetted == 0
 	c.EntryKey = EntryKey(c.AppID, c.GroupID)
@@ -305,7 +315,7 @@ func scanGameCard(scanner gameCardScanner, tagMap map[entryRef][]string) (GameCa
 	return c, nil
 }
 
-func applyGameCardScalars(c *GameCard, has, completed, was, newly, warning, manual, dlc, flagDisabled int) {
+func applyGameCardScalars(c *GameCard, has, completed, was, newly, warning, manual, dlc, notInterested, flagDisabled int) {
 	c.HasAchievements = has == 1
 	c.IsCompleted = completed == 1
 	c.WasCompleted = was == 1
@@ -313,6 +323,7 @@ func applyGameCardScalars(c *GameCard, has, completed, was, newly, warning, manu
 	c.SyncWarning = warning == 1
 	c.ManualWasCompleted = manual == 1
 	c.MissingDLC = dlc == 1
+	c.NotInterested = notInterested == 1
 	c.Disabled = flagDisabled == 1
 }
 
@@ -353,14 +364,14 @@ func isSuggestionCard(c GameCard) bool {
 
 func (r *Repository) ProfileGame(profileID, appID, groupID int64) (ProfileGameState, error) {
 	row := r.db.QueryRow(`select pg.total_achievements, pg.unlocked_achievements, pg.completion_percent, pg.missing_avg_unlock, pg.suggestion_score, pg.is_completed, pg.was_completed, pg.newly_incomplete, pg.sync_warning, pg.last_synced_at,
-		coalesce(f.manual_was_completed,0), coalesce(f.missing_achievements_in_dlc,0), coalesce(f.disabled,0), pg.dlc_not_owned
+		coalesce(f.manual_was_completed,0), coalesce(f.missing_achievements_in_dlc,0), coalesce(f.disabled,0), pg.dlc_not_owned, coalesce(f.not_interested,0)
 		from profile_games pg left join profile_game_flags f on f.profile_id=pg.profile_id and f.appid=pg.appid and f.groupid=pg.groupid
 		where pg.profile_id=? and pg.appid=? and pg.groupid=?`, profileID, appID, groupID)
 	var state ProfileGameState
 	var missing, score sql.NullFloat64
 	var last sql.NullString
-	var completed, was, newly, warning, manual, dlc, disabled, dlcNotOwned int
-	err := row.Scan(&state.TotalAchievements, &state.UnlockedAchievements, &state.CompletionPercent, &missing, &score, &completed, &was, &newly, &warning, &last, &manual, &dlc, &disabled, &dlcNotOwned)
+	var completed, was, newly, warning, manual, dlc, disabled, dlcNotOwned, notInterested int
+	err := row.Scan(&state.TotalAchievements, &state.UnlockedAchievements, &state.CompletionPercent, &missing, &score, &completed, &was, &newly, &warning, &last, &manual, &dlc, &disabled, &dlcNotOwned, &notInterested)
 	if err == sql.ErrNoRows {
 		return r.profileGameHistory(profileID, appID, groupID)
 	}
@@ -379,6 +390,7 @@ func (r *Repository) ProfileGame(profileID, appID, groupID int64) (ProfileGameSt
 	state.MissingDLC = dlc == 1
 	state.Disabled = disabled == 1
 	state.DLCNotOwned = dlcNotOwned == 1
+	state.NotInterested = notInterested == 1
 	return state, nil
 }
 
@@ -387,13 +399,13 @@ func (r *Repository) ProfileGame(profileID, appID, groupID int64) (ProfileGameSt
 // snapshots, mirroring how MarkGamePreviouslyCompleted derives it. HasHistory is true when any snapshot exists for
 // the entry. Exists stays false.
 func (r *Repository) profileGameHistory(profileID, appID, groupID int64) (ProfileGameState, error) {
-	var manual, dlc, disabled, snapshotCompleted, snapshotSeen int
-	err := r.db.QueryRow(`select coalesce(f.manual_was_completed,0), coalesce(f.missing_achievements_in_dlc,0), coalesce(f.disabled,0),
+	var manual, dlc, disabled, notInterested, snapshotCompleted, snapshotSeen int
+	err := r.db.QueryRow(`select coalesce(f.manual_was_completed,0), coalesce(f.missing_achievements_in_dlc,0), coalesce(f.disabled,0), coalesce(f.not_interested,0),
 		exists(select 1 from game_snapshots s where s.profile_id=? and s.appid=? and s.groupid=? and s.is_completed=1),
 		exists(select 1 from game_snapshots h where h.profile_id=? and h.appid=? and h.groupid=?)
 		from (select 1) x
 		left join profile_game_flags f on f.profile_id=? and f.appid=? and f.groupid=?`,
-		profileID, appID, groupID, profileID, appID, groupID, profileID, appID, groupID).Scan(&manual, &dlc, &disabled, &snapshotCompleted, &snapshotSeen)
+		profileID, appID, groupID, profileID, appID, groupID, profileID, appID, groupID).Scan(&manual, &dlc, &disabled, &notInterested, &snapshotCompleted, &snapshotSeen)
 	if err != nil {
 		return ProfileGameState{}, err
 	}
@@ -401,6 +413,7 @@ func (r *Repository) profileGameHistory(profileID, appID, groupID int64) (Profil
 		WasCompleted:       snapshotCompleted == 1 || manual == 1,
 		ManualWasCompleted: manual == 1,
 		MissingDLC:         dlc == 1,
+		NotInterested:      notInterested == 1,
 		Disabled:           disabled == 1,
 		HasHistory:         snapshotSeen == 1,
 	}, nil
@@ -497,19 +510,25 @@ func lessNameKey(nameA, keyA, nameB, keyB string) bool {
 }
 
 // Not completed groups in display order. Candidates sort by score (with new-achievement games first). No-achievements
-// cards sort by name only. Flagged DLC-missing cards sort by score, after the candidates. Cards of DLC the profile does
-// not own are not in this view (see isSuggestionCard).
+// cards sort by name only. Flagged DLC-missing and not-interested cards sort by score, after the candidates: the
+// DLC-missing group first, then the not-interested group. Cards of DLC the profile does not own are not in this view
+// (see isSuggestionCard).
 const (
 	suggestionCandidate      = 0
 	suggestionDLCFlagged     = 1
-	suggestionNoAchievements = 2
+	suggestionNotInterested  = 2
+	suggestionNoAchievements = 3
 )
 
 // suggestionCategory places a Not completed card in its group. A card with no achievements stays in the
-// no-achievements group even when it is flagged DLC-missing.
+// no-achievements group even when it is flagged DLC-missing or not-interested. A card with both flags is in the
+// not-interested group.
 func suggestionCategory(c GameCard) int {
 	if c.TotalAchievements == 0 {
 		return suggestionNoAchievements
+	}
+	if c.NotInterested {
+		return suggestionNotInterested
 	}
 	if c.MissingDLC {
 		return suggestionDLCFlagged

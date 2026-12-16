@@ -160,14 +160,14 @@ func TestCardTagsUseFilterChipOrder(t *testing.T) {
 	profile := saveTestProfile(t, repo, "11111111111111111", "User One")
 	// Every issue and progress tag at once. The alphabetical order differs from the chip order on purpose.
 	saveSeedGame(t, repo, profile.ID, 77, "Ordered Tags", 60,
-		dashboardSeed{GroupID: 0, Total: 10, Unlocked: 3, Percent: 30, Score: 10, WasCompleted: true, NewlyIncomplete: true, MissingDLC: true, SyncWarning: true})
+		dashboardSeed{GroupID: 0, Total: 10, Unlocked: 3, Percent: 30, Score: 10, WasCompleted: true, NewlyIncomplete: true, MissingDLC: true, NotInterested: true, SyncWarning: true})
 
 	cards, err := repo.GameCards(profile.ID, "suggestions")
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertStrings(t, "tags", cardByEntryKey(t, cards, "77:0").Tags, []string{
-		"new_achievements_added", "in_progress", "missing_achievements_in_dlc", "missing_cover_art", "sync_warning",
+		"new_achievements_added", "in_progress", "missing_achievements_in_dlc", "not_interested", "missing_cover_art", "sync_warning",
 	})
 }
 

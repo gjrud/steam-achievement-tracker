@@ -7,7 +7,7 @@
   import DisabledView from './DisabledView.svelte'
   import SettingsView from './SettingsView.svelte'
   import UpdateBanner from './UpdateBanner.svelte'
-  import {gameTags} from '../tag.js'
+  import {discoveryCardTags, gameTags} from '../tag.js'
   let {
     state,
     // updates: the update store (lib/update.js). Optional; without it no update UI shows.
@@ -57,15 +57,16 @@
     showDisabledReasonLabel
   } = $props()
 
-  let tagFilterVisible = $derived((activeView === 'suggestions' || activeView === 'completed') && visibleTagFilterOptions.length > 0)
-  let tagFilterLabel = $derived(activeView === 'completed' ? 'Filter completed games by tag' : 'Filter not completed games by tag')
+  let tagFilterVisible = $derived((activeView === 'suggestions' || activeView === 'completed' || activeView === 'discovery') && visibleTagFilterOptions.length > 0)
+  let tagFilterLabel = $derived(activeView === 'completed' ? 'Filter completed games by tag' : activeView === 'discovery' ? 'Filter discovery games by tag' : 'Filter not completed games by tag')
   // Discovery entries are unowned DLC sets, rendered by the same GameCard as every other view. The user owns none of
   // the set, so it has no unlocks (empty bar, `0 / N`), and the set's global average unlock rate is the "Missing avg
-  // unlock" line (every achievement of the set is missing). Tags go through gameTags, so chip order matches other cards.
-  // completedSets only sorts on the backend and is not shown.
+  // unlock" line (every achievement of the set is missing). Tags are card.tags, set by App.svelte; the discoveryCardTags
+  // fallback only covers a raw card passed in without them (shell tests). They go through gameTags, so chip order
+  // matches other cards. completedSets only sorts on the backend and is not shown.
   let discoveryGames = $derived(filteredDiscovery.map((card) => ({
     ...card,
-    tags: ['set', 'dlc', 'dlc_not_owned'],
+    tags: card.tags ?? discoveryCardTags(card),
     unlockedAchievements: 0,
     completionPercent: 0,
     missingAvgUnlock: card.globalAvgPercent ?? null
@@ -106,7 +107,7 @@
   {:else if activeView === 'disabled'}
     <DisabledView games={filteredDisabled} {viewSearch} {gameTitle} {gameWarning} {hasAchievements} {completionLabel} {pct} {formatPlaytime} {gameActionLoading} {onRunGameAction} showDisabledReasonLabel={showDisabledReasonLabel} />
   {:else if activeView === 'discovery'}
-    <section class="section-block"><div class="section-head"><div><h2>Discovery</h2><p class="section-copy">DLC achievement sets you don't own, ranked by completed sets in the game, playtime and global completion rate.</p></div><span class="pill">{filteredDiscovery.length} results</span></div>{#if filteredDiscovery.length}<IncrementalGrid items={discoveryGames} resetKey={listResetKey} gridClass="game-grid">{#snippet children(game)}<GameCard {game} {gameTags} {tagLabel} {toneClass} {tagTone} {gameTitle} {gameWarning} {hasAchievements} {shouldShowSyncErrorMessage} {cardProgress} {completionLabel} {formatPlaytime} {pct} {missingAvgUnlockLabel} />{/snippet}</IncrementalGrid>{:else}<p class="empty-state">{viewFiltered ? 'No matching games.' : 'No unowned DLC with achievements found.'}</p>{/if}</section>
+    <section class="section-block"><div class="section-head"><div><h2>Discovery</h2><p class="section-copy">DLC achievement sets you don't own, ranked by completed sets in the game, playtime and global completion rate. Sets you marked as not interested come last.</p></div><span class="pill">{filteredDiscovery.length} results</span></div>{#if filteredDiscovery.length}<IncrementalGrid items={discoveryGames} resetKey={listResetKey} gridClass="game-grid">{#snippet children(game)}<GameCard {game} {gameTags} {tagLabel} {toneClass} {tagTone} {gameTitle} {gameWarning} {hasAchievements} {shouldShowSyncErrorMessage} {cardProgress} {completionLabel} {formatPlaytime} {pct} {missingAvgUnlockLabel} onContextMenu={onOpenGameMenu} />{/snippet}</IncrementalGrid>{:else}<p class="empty-state">{viewFiltered ? 'No matching games.' : 'No unowned DLC with achievements found.'}</p>{/if}</section>
   {:else}
     <SettingsView {state} {updates} {clearingData} {savingSettings} onClearData={onClearData} onSetLibrarySettings={onSetLibrarySettings} />
   {/if}

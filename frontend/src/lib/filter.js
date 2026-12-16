@@ -6,8 +6,8 @@ export function matchesSearchQuery(game, query) {
   return gameTitle(game).toLowerCase().includes(query)
 }
 
-// matchesDiscoverySearch matches a Discovery card on its set title, raw set name or base game name. Discovery cards
-// carry no tags, so there is no tag filter for them.
+// matchesDiscoverySearch matches a Discovery card on its set title, raw set name or base game name. The Discovery
+// tag filter is applied separately (matchesTagFilter on the card's tags from discoveryCardTags).
 export function matchesDiscoverySearch(card, query) {
   if (!query) return true
   return [card?.name, card?.setName, card?.gameName].some((value) => String(value ?? '').toLowerCase().includes(query))

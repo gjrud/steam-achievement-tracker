@@ -16,6 +16,7 @@ const defaultHandlers = {
   SetUpdateChecksEnabled: async (enabled) => missingHandler('SetUpdateChecksEnabled'),
   SyncNow: async () => missingHandler('SyncNow'),
   ToggleGameMissingAchievementsInDLC: async () => missingHandler('ToggleGameMissingAchievementsInDLC'),
+  ToggleGameNotInterested: async () => missingHandler('ToggleGameNotInterested'),
   ValidateProfile: async () => missingHandler('ValidateProfile')
 }
 
@@ -56,4 +57,6 @@ export const SetLibrarySettings = (includeUnvettedApps, includePlayedFreeGames) 
 export const SetUpdateChecksEnabled = (enabled) => handlers.SetUpdateChecksEnabled(enabled)
 export const SyncNow = () => handlers.SyncNow()
 export const ToggleGameMissingAchievementsInDLC = (appID, groupID) => handlers.ToggleGameMissingAchievementsInDLC(appID, groupID)
+// Sets or clears the manual not-interested flag on one achievement set; returns the new AppState.
+export const ToggleGameNotInterested = (appID, groupID) => handlers.ToggleGameNotInterested(appID, groupID)
 export const ValidateProfile = (input) => handlers.ValidateProfile(input)

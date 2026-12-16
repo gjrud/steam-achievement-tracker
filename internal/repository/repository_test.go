@@ -1964,6 +1964,7 @@ type dashboardSeed struct {
 	WasCompleted    bool
 	NewlyIncomplete bool
 	MissingDLC      bool
+	NotInterested   bool
 	DLCNotOwned     bool
 	SyncWarning     bool
 	Disabled        bool
@@ -2035,6 +2036,11 @@ func saveSeedGame(t *testing.T, repo *Repository, profileID, appID int64, gameNa
 	for _, seed := range seeds {
 		if seed.MissingDLC {
 			if err := repo.ToggleMissingAchievementsInDLC(profileID, appID, seed.GroupID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if seed.NotInterested {
+			if err := repo.ToggleNotInterested(profileID, appID, seed.GroupID); err != nil {
 				t.Fatal(err)
 			}
 		}

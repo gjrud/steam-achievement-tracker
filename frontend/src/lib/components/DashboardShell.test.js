@@ -144,7 +144,7 @@ describe('DashboardShell Discovery view', () => {
     })})
 
     expect(screen.getByRole('heading', {name: 'Discovery'})).toBeInTheDocument()
-    expect(screen.getByText("DLC achievement sets you don't own, ranked by completed sets in the game, playtime and global completion rate.")).toBeInTheDocument()
+    expect(screen.getByText("DLC achievement sets you don't own, ranked by completed sets in the game, playtime and global completion rate. Sets you marked as not interested come last.")).toBeInTheDocument()
     expect(screen.getByRole('heading', {name: 'PowerWash Simulator 2 – Pack'})).toBeInTheDocument()
     expect(screen.getByRole('heading', {name: 'Other Pack'})).toBeInTheDocument()
     expect(screen.queryByText('PowerWash Simulator 2')).not.toBeInTheDocument()
@@ -204,14 +204,43 @@ describe('DashboardShell Discovery view', () => {
     expect(placeholder).toHaveTextContent('Missing cover')
   })
 
-  test('right click on a card does nothing (default prevented, no menu action)', async () => {
+  test('a right click on a card prevents the native menu and passes the card to onOpenGameMenu', async () => {
     const onOpenGameMenu = vi.fn()
     render(DashboardShell, {props: realShell({filteredDiscovery: [card()], onOpenGameMenu})})
 
     const notPrevented = await fireEvent.contextMenu(screen.getByRole('article'))
 
     expect(notPrevented).toBe(false)
-    expect(onOpenGameMenu).not.toHaveBeenCalled()
+    expect(onOpenGameMenu).toHaveBeenCalledOnce()
+    expect(onOpenGameMenu.mock.calls[0][1]).toMatchObject({appid: 4000, groupId: 1, entryKey: '4000:1', name: 'PowerWash Simulator 2 – Pack'})
+  })
+
+  test('a flagged card shows Not interested after Not owned, and the others do not', () => {
+    render(DashboardShell, {props: realShell({filteredDiscovery: [card({notInterested: true}), card({appid: 5000, groupId: 2, entryKey: '5000:2', name: 'Other Pack', notInterested: false})]})})
+
+    const [flagged, plain] = screen.getAllByRole('article')
+    expect([...flagged.querySelectorAll('.tag-list .tag')].map((chip) => chip.textContent)).toEqual(['Set', 'DLC', 'Not owned', 'Not interested'])
+    expect([...plain.querySelectorAll('.tag-list .tag')].map((chip) => chip.textContent)).toEqual(['Set', 'DLC', 'Not owned'])
+  })
+
+  test('shows the Discovery tag filter panel labelled for Discovery when a chip is offered', () => {
+    render(DashboardShell, {props: realShell({
+      filteredDiscovery: [card({notInterested: true})],
+      tagFilterGames: [card({notInterested: true})],
+      visibleTagFilterOptions: ['not_interested'],
+      tagFilterCounts: {not_interested: 1}
+    })})
+
+    const panel = screen.getByLabelText('Filter discovery games by tag')
+    expect([...panel.querySelectorAll('.tag-filter')].map((chip) => chip.textContent)).toEqual(['All 1', 'Not interested 1'])
+    expect(screen.queryByLabelText('Filter not completed games by tag')).not.toBeInTheDocument()
+  })
+
+  test('hides the Discovery tag filter panel when no chip is offered', () => {
+    render(DashboardShell, {props: realShell({filteredDiscovery: [card()], visibleTagFilterOptions: [], tagFilterCounts: {}, tagFilterGames: [card()]})})
+
+    expect(screen.queryByLabelText('Filter discovery games by tag')).not.toBeInTheDocument()
+    expect(searchBox()).toBeInTheDocument()
   })
 
   test('shows the empty state when there are no unowned DLC sets', () => {
@@ -228,17 +257,16 @@ describe('DashboardShell Discovery view', () => {
     expect(screen.queryByText('No unowned DLC with achievements found.')).not.toBeInTheDocument()
   })
 
-  test('shows the search box but no tag filter panel', () => {
+  test('shows the search box and, with no flagged card, no tag filter panel', () => {
     render(DashboardShell, {props: shellProps({
       activeView: 'discovery',
       filteredDiscovery: [card()],
-      visibleTagFilterOptions: ['dlc'],
-      tagFilterCounts: {dlc: 1},
+      visibleTagFilterOptions: [],
+      tagFilterCounts: {not_interested: 0},
       tagFilterGames: [card()]
     })})
 
     expect(searchBox()).toBeInTheDocument()
-    expect(screen.queryByLabelText('Filter not completed games by tag')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Filter completed games by tag')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Filter .* games by tag/)).not.toBeInTheDocument()
   })
 })

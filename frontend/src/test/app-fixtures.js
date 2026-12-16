@@ -174,6 +174,7 @@ export function discoveryCard(overrides = {}) {
     totalAchievements: 10,
     globalAvgPercent: null,
     completedSets: 0,
+    notInterested: false,
     ...overrides
   }
 }
@@ -204,6 +205,7 @@ export function game(overrides = {}) {
     disabled: false,
     manualWasCompleted: false,
     missingAchievementsInDLC: false,
+    notInterested: false,
     dlcNotOwned: false,
     unvetted: false,
     isCompleted: false,

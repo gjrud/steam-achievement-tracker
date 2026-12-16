@@ -377,6 +377,28 @@ func (r *Repository) ToggleMissingAchievementsInDLC(profileID, appID, groupID in
 	return tx.Commit()
 }
 
+// ToggleNotInterested flips profile_game_flags.not_interested for one entry (insert or flip), then recomputes its
+// tags in the same transaction. The flag row may exist without a profile_games entry (a Discovery-listed set); the
+// recompute then does nothing, and the flag is still stored.
+func (r *Repository) ToggleNotInterested(profileID, appID, groupID int64) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`insert into profile_game_flags(profile_id, appid, groupid, not_interested, created_at, updated_at)
+		values(?,?,?,?,?,?)
+		on conflict(profile_id, appid, groupid) do update set not_interested=case when not_interested=1 then 0 else 1 end, updated_at=excluded.updated_at`, profileID, appID, groupID, 1, now, now); err != nil {
+		return err
+	}
+	// The flag and the tag it drives change together: a failed tag write must not leave the flag toggled.
+	if err := r.recomputeGameTagsTx(tx, profileID, appID, groupID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // HasStoredAchievementData reports whether the profile has achievement data stored for the app: an entry of the app
 // with groupid<>0 (a DLC or extra set), an entry with achievements, or the shared game row marked as having
 // achievements. The syncer uses it to tell an empty schema from Steam (which may be a failed answer) from a game that

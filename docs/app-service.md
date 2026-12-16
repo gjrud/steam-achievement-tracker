@@ -155,6 +155,7 @@ The tables list every bound method: exported methods on `*App`, excluding lifecy
 | `ClearActiveUserData` | `deleteProfileData bool`, `deleteAPIKey bool` | state, `error` | Cancels and waits for any running sync. Requires an active profile. Then, in order: optionally deletes the key, then either deactivates the profile or deletes its data and cached images. Returns state. | See the Remove profile section. |
 | `MarkGamePreviouslyCompleted` | `appID int64`, `groupID int64` | state, `error` | Toggles `manual_was_completed` on one achievement set of the active profile. Updates the completion history fields and recomputes the set's tags. | the no-profile sentence. A set with no `profile_games` row gives the generic sentence (`sql.ErrNoRows` is in the log). |
 | `ToggleGameMissingAchievementsInDLC` | `appID int64`, `groupID int64` | state, `error` | Toggles `missing_achievements_in_dlc` on one set and recomputes its tags. | The no-profile sentence, or the generic sentence for a DB error. No check that the set exists. |
+| `ToggleGameNotInterested` | `appID int64`, `groupID int64` | state, `error` | Toggles `not_interested` on one set and recomputes its tags. Works on Discovery-listed sets too. | The no-profile sentence, or the generic sentence for a DB error. No check that the set exists. |
 | `DisableGame` | `appID int64`, `groupID int64` | state, `error` | Sets `disabled = 1` with reason `manual` on one set and deletes its tags. Sibling sets are not changed. | The no-profile sentence, or the generic sentence for a DB error. No check that the set exists. |
 | `EnableGame` | `appID int64`, `groupID int64` | state, `error` | Clears `disabled` and its reason on one set, then recomputes its tags. | The no-profile sentence, or the generic sentence for a DB error. No check that the set exists. |
 
@@ -249,6 +250,7 @@ The flag and disable methods all work on one `(appID, groupID)` set. Their effec
 | --- | --- | --- |
 | `MarkGamePreviouslyCompleted` | `profile_game_flags.manual_was_completed` (toggle) | Then updates `profile_games.was_completed` and `newly_incomplete`, and recomputes tags. |
 | `ToggleGameMissingAchievementsInDLC` | `profile_game_flags.missing_achievements_in_dlc` (toggle) | Recomputes tags. |
+| `ToggleGameNotInterested` | `profile_game_flags.not_interested` (toggle) | Recomputes tags. |
 | `DisableGame` | `profile_game_flags.disabled = 1`, reason `manual` | Deletes the set's tags. Sync skips a game only when every one of its sets is disabled (`DisabledProfileGameIDs`). |
 | `EnableGame` | `profile_game_flags.disabled = 0`, reason cleared | Recomputes tags. |
 
@@ -294,6 +296,7 @@ The frontend relies on generated bindings and a hand-written mock.
   | `ClearActiveUserData` | `AppState, error` | `AppState` |
   | `MarkGamePreviouslyCompleted` | `AppState, error` | `AppState` |
   | `ToggleGameMissingAchievementsInDLC` | `AppState, error` | `AppState` |
+  | `ToggleGameNotInterested` | `AppState, error` | `AppState` |
   | `DisableGame` | `AppState, error` | `AppState` |
   | `EnableGame` | `AppState, error` | `AppState` |
   | `GetUpdateState` | `update.Snapshot, error` | `Snapshot` |

@@ -492,6 +492,23 @@ func (a *App) toggleGameMissingAchievementsInDLC(appID, groupID int64) (AppState
 	return a.appState()
 }
 
+// ToggleGameNotInterested toggles the manual not-interested flag on one achievement set. It works for sets with no
+// profile entry too (Discovery-listed sets).
+func (a *App) ToggleGameNotInterested(appID, groupID int64) (AppState, error) {
+	return callBound("ToggleGameNotInterested", func() (AppState, error) { return a.toggleGameNotInterested(appID, groupID) })
+}
+
+func (a *App) toggleGameNotInterested(appID, groupID int64) (AppState, error) {
+	repo, profile, err := a.activeRepoAndProfile()
+	if err != nil {
+		return AppState{}, err
+	}
+	if err := repo.ToggleNotInterested(profile.ID, appID, groupID); err != nil {
+		return AppState{}, err
+	}
+	return a.appState()
+}
+
 // DisableGame disables one achievement set (appID, groupID); sibling sets are unaffected.
 func (a *App) DisableGame(appID, groupID int64) (AppState, error) {
 	return callBound("DisableGame", func() (AppState, error) { return a.disableGame(appID, groupID) })

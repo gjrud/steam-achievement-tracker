@@ -20,7 +20,7 @@ func (r *Repository) Close() error
 Each exported method's behavior is described in the sections below. In summary:
 
 - Single autocommit statement: `DeactivateProfile`, `TouchProfileSynced`, `SaveLibrarySettings`, `SetUpdateChecksEnabled`, `StartSyncRun`, `FinishSyncRun`, `UpdateSyncRunProgress`, `CancelRunningSyncRuns`, `HasSetData`, `HasStoredAchievementData`, and all read methods.
-- One transaction: `SaveProfile`, `ClearProfileData` (its reads and deletes), `SaveOwnedGames` (the whole owned list and its not-owned sweep), `UpsertOwnedGame`, `SaveGameSync`, `SaveGameWarning` (warning part; `UpsertOwnedGame` runs first in its own transaction), `MarkGamePreviouslyCompleted`, `ToggleMissingAchievementsInDLC`, `DisableMissingOwnedGames`, `DisableProfileGame`, `EnableProfileGame`, `RecomputeGameTags`, `SaveCover`.
+- One transaction: `SaveProfile`, `ClearProfileData` (its reads and deletes), `SaveOwnedGames` (the whole owned list and its not-owned sweep), `UpsertOwnedGame`, `SaveGameSync`, `SaveGameWarning` (warning part; `UpsertOwnedGame` runs first in its own transaction), `MarkGamePreviouslyCompleted`, `ToggleMissingAchievementsInDLC`, `ToggleNotInterested`, `DisableMissingOwnedGames`, `DisableProfileGame`, `EnableProfileGame`, `RecomputeGameTags`, `SaveCover`.
 - Not atomic across calls: `Dashboard` does its reads in separate statements without a read transaction, so `Summary`, `LatestSyncRun` and the card list can reflect different moments (the card lists themselves come from one `loadGameCards` pass). The Discovery list is a further separate statement, so it can differ from the card lists by one sync commit.
 
 ## Exported types
@@ -60,7 +60,7 @@ Cards are built from:
 | `game_sets` (left join) | `SetName`, `DLCAppID` |
 | `profile_games` | counts, completion, suggestion score, sync flags, `dlc_not_owned`, last error |
 | `profile_owned_games` (left join on app) | `PlaytimeForever`, `Unvetted` (coalesced to vetted when the row is missing). `purchased` is used only by `Summary`. |
-| `profile_game_flags` (left join) | `ManualWasCompleted`, `MissingDLC`, `Disabled`, `DisabledReason` |
+| `profile_game_flags` (left join) | `ManualWasCompleted`, `MissingDLC`, `NotInterested`, `Disabled`, `DisabledReason` |
 | `cover_images` (left join on the effective cover id) | `CoverKind`, `CoverURL` |
 | `profile_game_tags` | `Tags` |
 
@@ -181,6 +181,7 @@ Single read, no transaction. True when the profile has a `game_snapshots` row fo
   - `newly_incomplete = 1` if `is_completed = 0` and (a completed snapshot exists or the manual flag is set). This recomputes from completed snapshots and the manual flag only, so clearing the manual flag on a set flagged as new removes that flag, and later syncs do not re-derive it (see [syncer.md](syncer.md)).
   - Recomputes tags. If no `profile_games` row exists, returns `sql.ErrNoRows` and the transaction is rolled back, so the flag change is not kept.
 - `ToggleMissingAchievementsInDLC(profileID, appID, groupID) error`: flips `profile_game_flags.missing_achievements_in_dlc` (insert or flip) and runs `recomputeGameTagsTx` in one transaction, so a failed tag write rolls the flip back.
+- `ToggleNotInterested(profileID, appID, groupID) error`: flips `profile_game_flags.not_interested` (insert or flip) and runs `recomputeGameTagsTx` in the same transaction. It works on a set with no `profile_games` row (a Discovery-listed set): the recompute finds no entry and writes no tag, and the flag is kept. The flag is per entry, like the others.
 - `DisableProfileGame(profileID, appID, groupID) error`: one transaction: upserts the flag with `disabled = 1`, `disabled_reason = 'manual'`, and deletes that entry's tags. Sibling sets of the same game are not affected.
 - `EnableProfileGame(profileID, appID, groupID) error`: one transaction: sets `disabled = 0`, `disabled_reason = NULL` on that entry's flag, then recomputes its tags.
 - `DisableMissingOwnedGames(profileID, owned []int64) error`: one transaction, the not-owned sweep. The body (`disableMissingOwnedGamesTx`) is also the sweep step of `SaveOwnedGames`, which the syncer calls instead.
@@ -213,12 +214,15 @@ Each list is a subset of the cards; `disabled` is the first filter. The Discover
 
 Suggestion sort groups (category order, lower first). Cards of unowned DLC (`dlc_not_owned`) are not in this list (`isSuggestionCard`); they are in Discovery or in Disabled:
 
-0. Candidate: a card with achievements and not flagged `missing_achievements_in_dlc`.
+0. Candidate: a card with achievements and neither the `missing_achievements_in_dlc` nor the `not_interested` flag.
    - Newly incomplete cards come before others.
    - Among newly incomplete: fewer missing achievements (`total - unlocked`) first, then higher completion, then name.
    - Among the rest: higher `suggestion_score` first (NULL counts as 0), then name.
-1. DLC-missing flagged: cards with the `missing_achievements_in_dlc` flag. Higher `suggestion_score` first, then name. The newly-incomplete ordering of group 0 does not apply here.
-2. No achievements: `total_achievements = 0`, by name. Takes priority over group 1, so a flagged card with zero achievements sits here.
+1. DLC-missing flagged: cards with the `missing_achievements_in_dlc` flag and no `not_interested` flag. Higher `suggestion_score` first, then name. The newly-incomplete ordering of group 0 does not apply here.
+2. Not interested: cards with the `not_interested` flag (`NotInterested` on the card), with or without the DLC-missing flag. Higher `suggestion_score` first, then name, as group 1.
+3. No achievements: `total_achievements = 0`, by name. Takes priority over groups 1 and 2, so a flagged card with zero achievements sits here.
+
+The category is chosen in this order (`suggestionCategory`): no achievements, then not interested, then DLC-missing, else candidate. A card with both flags is in group 2. The flags do not change the card's own fields; `NotInterested` and `MissingDLC` stay true on the card.
 
 `lessByName` compares lowercased display names, then `EntryKey`, so the order is deterministic.
 
@@ -264,9 +268,11 @@ Card fields:
 - `GlobalAvgPercent` is `profile_games.missing_avg_unlock` for a stored set and `profile_unowned_dlc_sets.global_avg_percent` for a listed one. It is nil when unknown.
 - The cover is the DLC's cached cover when `cover_images` has one with `cached = 1`, else the game's cover.
 
-Order, descending unless noted: `CompletedSets`, then `PlaytimeForever`, then `GlobalAvgPercent` (nil last), then `Name` ascending (lower-cased), then `EntryKey` ascending. The field is `null` in JSON when the list is empty.
+- `NotInterested` (JSON `notInterested`) is true when the set's `profile_game_flags.not_interested` is set. The flag is read by the same statement, so it applies to a listed set with no `profile_games` row too.
 
-Discovery cards have no backend tags, no suggestion score and no counter contribution. The frontend builds the card's tags itself (`set`, `dlc`, `dlc_not_owned`, shown as **Set**, **DLC** and **Not owned**) and shows `GlobalAvgPercent` as its missing-average line; the card does not show `CompletedSets` (see [frontend.md](frontend.md)). `GameCards` does not accept a discovery filter; the value falls back to `suggestions`.
+Order: not-interested sets (`NotInterested`) come after all others (false before true). Within each part the order is, descending unless noted: `CompletedSets`, then `PlaytimeForever`, then `GlobalAvgPercent` (nil last), then `Name` ascending (lower-cased), then `EntryKey` ascending. The field is `null` in JSON when the list is empty.
+
+Discovery cards have no backend tags, no suggestion score and no counter contribution. The frontend builds the card's tags itself (`set`, `dlc`, `dlc_not_owned`, shown as **Set**, **DLC** and **Not owned**; `not_interested` is added when `notInterested` is set, via `discoveryCardTags` in `frontend/src/lib/tag.js`, shown as **Not interested**) and shows `GlobalAvgPercent` as its missing-average line; the card does not show `CompletedSets` (see [frontend.md](frontend.md)). `GameCards` does not accept a discovery filter; the value falls back to `suggestions`.
 
 ## Tag model
 
@@ -283,6 +289,7 @@ Tags are stored per entry in `profile_game_tags` and read into `GameCard.Tags`. 
 | `in_progress` | stat | not completed, has achievements, has playtime, score `< 40`; not for DLC-not-owned | score | same text |
 | `new_achievements_added` | issue | not completed, `newly_incomplete = 1` and `dlc_not_owned = 0` (set by a completed game that grew, or a new set of a scanned game, see [syncer.md](syncer.md)) | | `new achievements added, not completed` |
 | `missing_achievements_in_dlc` | issue | not completed and `missing_achievements_in_dlc` flag | | `manual DLC-missing flag` |
+| `not_interested` | issue | not completed and `not_interested` flag (`profile_game_flags`). Not written for an entry with no `profile_games` row | | `manual not-interested flag` |
 | `dlc_not_owned` | issue | `dlc_not_owned = 1` | | `DLC for this set is not owned` |
 | `missing_cover_art` | issue | no cached cover file for the entry (after DLC fallback) | | `no cached cover image` |
 | `sync_warning` | issue | `sync_warning = 1` | | `latest sync warning` |
@@ -293,7 +300,7 @@ Notes on the rules:
 - Stat tags are skipped entirely when `sync_warning = 1` and `last_synced_at` is NULL (a placeholder that never synced).
 - A DLC-not-owned entry gets only `completed`, `no_achievements` (when applicable) and the issue tags. No `untouched` or progress tag.
 - **Not owned** can appear only on a stored unowned set that has a sync warning, in the Sync errors view (the view that shows tags for it). Not completed excludes unowned sets, Disabled cards have no tags, and an unowned set is never completed. Listed unowned sets (`profile_unowned_dlc_sets`) have no entry, so they have no backend tag. Their Discovery card shows **Not owned** from the frontend, not from this tag.
-- Completed entries never get `new_achievements_added` or `missing_achievements_in_dlc`. The flags remain in storage.
+- Completed entries never get `new_achievements_added`, `missing_achievements_in_dlc` or `not_interested`. The flags remain in storage, and the card keeps `NotInterested` and `MissingDLC` as set.
 - An unowned DLC set (`dlc_not_owned = 1`) never gets `new_achievements_added`, and `NewlyIncompleteGamesCount` skips it. The stored `newly_incomplete` flag is not changed by this, so the tag and the count return once the DLC is owned again.
 - Disabled entries get no tags at all.
 - `missing_cover_art` uses the same effective cover as display (see [covers.md](covers.md#display-url-and-dlc-fallback)).
@@ -304,7 +311,7 @@ The UI also shows **Set**, **DLC** and **Unvetted** on cards. These are not stor
 
 - `SaveGameSync`: each entry it writes.
 - `SaveGameWarning`: each entry it touches.
-- `MarkGamePreviouslyCompleted`, `ToggleMissingAchievementsInDLC`, `EnableProfileGame`: the affected entry (`RecomputeGameTags` or `recomputeGameTagsTx`).
+- `MarkGamePreviouslyCompleted`, `ToggleMissingAchievementsInDLC`, `ToggleNotInterested`, `EnableProfileGame`: the affected entry (`RecomputeGameTags` or `recomputeGameTagsTx`).
 - `SaveCover`: every entry whose image app id equals the saved id, plus every entry of the game with that id as its app id (`entriesForImageApp`, via `entriesForImageAppSQL`). An entry's image app id is the DLC id when its set is bound (`game_sets.dlcappid <> 0`), else the game id.
 - `DisableProfileGame` and `DisableMissingOwnedGames`: delete tags directly.
 - `pruneStaleEntries` and `ClearProfileData`: delete tags of removed entries.
@@ -313,7 +320,7 @@ The UI also shows **Set**, **DLC** and **Unvetted** on cards. These are not stor
 
 `profileGameTags` reads each entry's tags in SQL order, fixed by a `CASE` expression:
 
-`new_achievements_added` (0), `completed` (1), `almost_there` (2), `in_progress` (3), `untouched` (4), `no_achievements` (5), `missing_achievements_in_dlc` (6), `dlc_not_owned` (7), `missing_cover_art` (8), `sync_warning` (9). Unknown tags sort last (99), then by name.
+`new_achievements_added` (0), `completed` (1), `almost_there` (2), `in_progress` (3), `untouched` (4), `no_achievements` (5), `missing_achievements_in_dlc` (6), `not_interested` (7), `dlc_not_owned` (8), `missing_cover_art` (9), `sync_warning` (10). Unknown tags sort last (99), then by name.
 
 This is only the backend read order. The frontend re-sorts card tags: `gameTags` in `frontend/src/lib/tag.js` uses `tagRank`, which puts `completed` first and then follows the `suggestionTagOptions` order. That order differs from the SQL order (for example `dlc_not_owned` precedes `missing_achievements_in_dlc` on a card). Display order is described in [frontend.md](frontend.md).
 
@@ -322,7 +329,8 @@ This is only the backend read order. The frontend re-sorts card tags: `gameTags`
 | Flag | Column(s) | Set by | Effect |
 | --- | --- | --- | --- |
 | Previously completed (manual) | `manual_was_completed` | `MarkGamePreviouslyCompleted` (toggle) | Sets `was_completed` and `newly_incomplete` as in [Flag methods](#flag-methods); also read by `ProfileGame`. |
-| Missing achievements in DLC | `missing_achievements_in_dlc` | `ToggleMissingAchievementsInDLC` (toggle) | `missing_achievements_in_dlc` tag (incomplete entries only) and `MissingDLC` on the card. Suggestion group 2. |
+| Missing achievements in DLC | `missing_achievements_in_dlc` | `ToggleMissingAchievementsInDLC` (toggle) | `missing_achievements_in_dlc` tag (incomplete entries only) and `MissingDLC` on the card. Suggestion group 1. |
+| Not interested | `not_interested` | `ToggleNotInterested` (toggle) | `not_interested` tag (incomplete entries only) and `NotInterested` on the card (also for completed cards). Suggestion group 2; Discovery sorts it last. Works on Discovery-listed sets with no `profile_games` row. |
 | Disabled (manual) | `disabled = 1`, `disabled_reason = 'manual'` | `DisableProfileGame` | Entry leaves Suggestions, Completed and Warnings; shown in Disabled. `ManualDisabled` true. Sync still runs for the app if another entry is enabled. |
 | Disabled (not owned) | `disabled = 1`, `disabled_reason = 'not_owned'` | `DisableMissingOwnedGames` | As above. Re-enabled automatically when the app is owned again. |
 

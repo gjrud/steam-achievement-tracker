@@ -310,7 +310,15 @@ var migrations = []migration{
 	{version: 3, name: "rewrite_stored_sync_text", sql: rewriteStoredSyncTextSQL, compact: true},
 	{version: 4, name: "add_lookup_indexes_and_prune_snapshots", sql: lookupIndexesAndPruneSnapshotsSQL},
 	{version: 5, name: "unowned_dlc_sets", sql: unownedDLCSetsSQL},
+	{version: 6, name: "not_interested_flag", sql: notInterestedFlagSQL},
 }
+
+// notInterestedFlagSQL is migration 6. It adds the manual "Not interested" flag to profile_game_flags. Existing rows
+// get 0. The flag is per entry (profile, app, groupid) and may sit on a row with no profile_games entry, which is how
+// Discovery-listed sets (profile_unowned_dlc_sets) carry it. Nothing else changes.
+const notInterestedFlagSQL = `
+ALTER TABLE profile_game_flags ADD COLUMN not_interested integer not null default 0;
+`
 
 // unownedDLCSetsSQL is migration 5. It adds profile_unowned_dlc_sets: DLC-bound achievement sets the profile does not
 // own that have never been stored as entries (see SaveGameSync). The rows are for the Discovery list only. They have

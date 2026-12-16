@@ -787,6 +787,7 @@ describe('App dashboard views', () => {
           game({appid: 23, name: 'No Achievements Game', tags: ['no_achievements']}),
           game({appid: 24, name: 'Untouched Game', tags: ['untouched']}),
           game({appid: 25, name: 'Flagged DLC Set', groupId: 2, dlcAppId: 4173841, tags: ['missing_achievements_in_dlc'], missingAchievementsInDLC: true}),
+          game({appid: 22, name: 'Passed Game', tags: ['not_interested'], notInterested: true}),
           game({appid: 26, name: 'Progress Game', tags: ['in_progress']}),
           game({appid: 27, name: 'Almost Game', tags: ['almost_there']}),
           game({appid: 28, name: 'New Achievements Game', tags: ['new_achievements_added']}),
@@ -798,7 +799,7 @@ describe('App dashboard views', () => {
     render(App)
 
     const panel = await screen.findByLabelText('Filter not completed games by tag')
-    expect(chipLabels(panel)).toEqual(['All', 'New achievements added', 'Almost there', 'In progress', 'Untouched', 'Unvetted', 'No achievements', 'Set', 'DLC', 'Achievements in DLC', 'Missing cover art', 'Sync error'])
+    expect(chipLabels(panel)).toEqual(['All', 'New achievements added', 'Almost there', 'In progress', 'Untouched', 'Unvetted', 'No achievements', 'Set', 'DLC', 'Achievements in DLC', 'Not interested', 'Missing cover art', 'Sync error'])
   })
 
   test('shows the Unvetted tag with hover text on unvetted cards and filters both views on it', async () => {
@@ -1133,6 +1134,14 @@ describe('App Wails call failures', () => {
       }
     },
     {
+      name: 'ToggleGameNotInterested',
+      mocks: () => ({GetAppState: vi.fn(async () => dashboardState()), ToggleGameNotInterested: rejecting()}),
+      act: async (user) => {
+        await openHadesMenu()
+        await user.click(screen.getByRole('button', {name: 'Mark as not interested'}))
+      }
+    },
+    {
       name: 'ClearActiveUserData',
       mocks: () => ({GetAppState: vi.fn(async () => dashboardState()), ClearActiveUserData: rejecting()}),
       act: async (user) => {
@@ -1224,11 +1233,189 @@ describe('App previously completed flag', () => {
   })
 })
 
+describe('App not interested flag', () => {
+  const hadesCard = () => screen.getByRole('heading', {name: 'Hades'}).closest('article')
+  const menuLabels = () => within(screen.getByRole('menu')).getAllByRole('button').map((button) => button.textContent)
+  const packCardEl = () => screen.getByRole('heading', {name: 'PowerWash Simulator 2 – Pack'}).closest('article')
+  const pack = (overrides = {}) => discoveryCard({
+    appid: 4000,
+    groupId: 1,
+    entryKey: '4000:1',
+    name: 'PowerWash Simulator 2 – Pack',
+    setName: 'Pack',
+    gameName: 'PowerWash Simulator 2',
+    playtimeForever: 620,
+    totalAchievements: 12,
+    globalAvgPercent: 38.5,
+    completedSets: 2,
+    ...overrides
+  })
+
+  test('marks a game not interested from the card menu and then offers to clear it', async () => {
+    let flagged = false
+    const toggle = vi.fn(async () => {
+      flagged = !flagged
+      return dashboardState({suggestions: [hadesGame({notInterested: flagged, tags: flagged ? ['almost_there', 'not_interested'] : ['almost_there']})]})
+    })
+    __setWailsMocks({
+      GetAppState: vi.fn(async () => dashboardState({suggestions: [hadesGame()]})),
+      ToggleGameNotInterested: toggle
+    })
+    const user = userEvent.setup()
+
+    render(App)
+    await openHadesMenu()
+    await user.click(await screen.findByRole('button', {name: 'Mark as not interested'}))
+
+    expect(toggle).toHaveBeenCalledWith(1, 0)
+    await waitFor(() => expect(cardTagLabels(hadesCard())).toEqual(['Almost there', 'Not interested']))
+
+    await openHadesMenu()
+    await user.click(await screen.findByRole('button', {name: 'Clear not interested flag'}))
+
+    expect(toggle).toHaveBeenCalledTimes(2)
+    expect(toggle).toHaveBeenLastCalledWith(1, 0)
+    await waitFor(() => expect(cardTagLabels(hadesCard())).toEqual(['Almost there']))
+  })
+
+  test('a Not completed flagged card shows the Not interested tag, and its chip filters on it', async () => {
+    __setWailsMocks({
+      GetAppState: vi.fn(async () => dashboardState({
+        suggestions: [
+          hadesGame({notInterested: true, tags: ['almost_there', 'not_interested']}),
+          game({appid: 2, name: 'Vampire Survivors', tags: ['new_achievements_added']})
+        ]
+      }))
+    })
+    const user = userEvent.setup()
+
+    render(App)
+
+    const panel = await screen.findByLabelText('Filter not completed games by tag')
+    expect(chipLabels(panel)).toEqual(['All', 'New achievements added', 'Almost there', 'Not interested'])
+    expect(cardTagLabels(hadesCard())).toEqual(['Almost there', 'Not interested'])
+    expect(within(hadesCard()).getByText('Not interested')).toHaveAttribute('title', 'You marked this set as not interesting. Set manually from the card menu.')
+
+    await user.click(within(panel).getByRole('button', {name: /^Not interested\s+1$/}))
+    expect(screen.getByRole('heading', {name: 'Hades'})).toBeInTheDocument()
+    expect(screen.queryByRole('heading', {name: 'Vampire Survivors'})).not.toBeInTheDocument()
+  })
+
+  test('a completed flagged set shows no Not interested tag or chip, and its menu has no toggle', async () => {
+    __setWailsMocks({
+      GetAppState: vi.fn(async () => dashboardState({
+        completed: [game({appid: 6, name: 'Portal', tags: ['completed', 'not_interested'], isCompleted: true, notInterested: true, completionPercent: 100, unlockedAchievements: 15, totalAchievements: 15})]
+      }))
+    })
+    const user = userEvent.setup()
+
+    render(App)
+    await user.click(await screen.findByRole('button', {name: 'Completed'}))
+
+    const portal = (await screen.findByRole('heading', {name: 'Portal'})).closest('article')
+    expect(cardTagLabels(portal)).toEqual(['Completed'])
+    expect(screen.queryByLabelText('Filter completed games by tag')).not.toBeInTheDocument()
+
+    await fireEvent.contextMenu(portal)
+    expect(menuLabels()).toEqual(['Disable game'])
+  })
+
+  test('a Discovery card menu offers only the not-interested toggle, which flags and clears the set', async () => {
+    let flagged = false
+    const toggle = vi.fn(async () => {
+      flagged = !flagged
+      return dashboardState({discovery: [pack({notInterested: flagged})]})
+    })
+    __setWailsMocks({
+      GetAppState: vi.fn(async () => dashboardState({discovery: [pack()]})),
+      ToggleGameNotInterested: toggle
+    })
+    const user = userEvent.setup()
+
+    render(App)
+    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+    await fireEvent.contextMenu(packCardEl())
+
+    await screen.findByRole('menu')
+    expect(menuLabels()).toEqual(['Mark as not interested'])
+    await user.click(screen.getByRole('button', {name: 'Mark as not interested'}))
+
+    expect(toggle).toHaveBeenCalledWith(4000, 1)
+    await waitFor(() => expect(cardTagLabels(packCardEl())).toEqual(['Set', 'DLC', 'Not owned', 'Not interested']))
+
+    await fireEvent.contextMenu(packCardEl())
+    await screen.findByRole('menu')
+    expect(menuLabels()).toEqual(['Clear not interested flag'])
+    await user.click(screen.getByRole('button', {name: 'Clear not interested flag'}))
+
+    expect(toggle).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(cardTagLabels(packCardEl())).toEqual(['Set', 'DLC', 'Not owned']))
+  })
+
+  test('the Discovery tag filter offers only Not interested, with counts, and combines with search', async () => {
+    __setWailsMocks({
+      GetAppState: vi.fn(async () => dashboardState({
+        discovery: [
+          pack({notInterested: true}),
+          pack({appid: 5000, groupId: 2, entryKey: '5000:2', name: 'Desert Pack', setName: 'Desert', gameName: 'Sand Game', globalAvgPercent: null, completedSets: 1})
+        ]
+      }))
+    })
+    const user = userEvent.setup()
+
+    render(App)
+    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+
+    const panel = await screen.findByLabelText('Filter discovery games by tag')
+    expect(chipLabels(panel)).toEqual(['All', 'Not interested'])
+    expect(within(panel).getByRole('button', {name: /^All\s+2$/})).toBeInTheDocument()
+    expect(within(panel).getByRole('button', {name: /^Not interested\s+1$/})).toBeInTheDocument()
+
+    await user.click(within(panel).getByRole('button', {name: /^Not interested\s+1$/}))
+    expect(screen.getByRole('heading', {name: 'PowerWash Simulator 2 – Pack'})).toBeInTheDocument()
+    expect(screen.queryByRole('heading', {name: 'Desert Pack'})).not.toBeInTheDocument()
+
+    await user.type(screen.getByPlaceholderText('Search games in this view'), 'desert')
+    expect(screen.getByText('No matching games.')).toBeInTheDocument()
+
+    await user.click(within(panel).getByRole('button', {name: 'Clear tag filter'}))
+    expect(screen.getByRole('heading', {name: 'Desert Pack'})).toBeInTheDocument()
+  })
+
+  test('a Discovery tag filter with no flagged card is not shown', async () => {
+    __setWailsMocks({GetAppState: vi.fn(async () => dashboardState({discovery: [pack()]}))})
+    const user = userEvent.setup()
+
+    render(App)
+    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+
+    expect(screen.queryByLabelText('Filter discovery games by tag')).not.toBeInTheDocument()
+  })
+
+  test('the failed toggle on Discovery shows the error and keeps the card unflagged', async () => {
+    __setWailsMocks({
+      GetAppState: vi.fn(async () => dashboardState({discovery: [pack()]})),
+      ToggleGameNotInterested: rejecting()
+    })
+    const user = userEvent.setup()
+
+    render(App)
+    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+    await fireEvent.contextMenu(packCardEl())
+    await user.click(await screen.findByRole('button', {name: 'Mark as not interested'}))
+
+    expect(await screen.findByText(failureMessage)).toBeInTheDocument()
+    expect(cardTagLabels(packCardEl())).toEqual(['Set', 'DLC', 'Not owned'])
+  })
+})
+
 describe('App card menu mouse behaviour', () => {
   const items = () => within(screen.getByRole('menu')).getAllByRole('button')
-  // The menu for a suggestion card: Mark as previously completed, Flag missing achievements in DLC, Disable game.
+  // The menu for a suggestion card: Mark as previously completed, Flag missing achievements in DLC, Mark as not
+  // interested, Disable game.
   const MARK = 'Mark as previously completed'
   const FLAG = 'Flag missing achievements in DLC'
+  const NOT_INTERESTED = 'Mark as not interested'
   const DISABLE = 'Disable game'
   const hadesCard = () => screen.getByRole('heading', {name: 'Hades'}).closest('article')
   const vampireCard = () => screen.getByRole('heading', {name: 'Vampire Survivors'}).closest('article')
@@ -1245,7 +1432,7 @@ describe('App card menu mouse behaviour', () => {
     await openHadesMenu()
 
     await screen.findByRole('menu')
-    expect(items().map((item) => item.textContent)).toEqual([MARK, FLAG, DISABLE])
+    expect(items().map((item) => item.textContent)).toEqual([MARK, FLAG, NOT_INTERESTED, DISABLE])
   })
 
   test('a right click opens the menu at the pointer', async () => {
@@ -1821,7 +2008,7 @@ describe('App Discovery view', () => {
 
     expect(await screen.findByRole('heading', {name: 'Discovery'})).toBeInTheDocument()
     expect(screen.getByRole('button', {name: 'Discovery'})).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByText("DLC achievement sets you don't own, ranked by completed sets in the game, playtime and global completion rate.")).toBeInTheDocument()
+    expect(screen.getByText("DLC achievement sets you don't own, ranked by completed sets in the game, playtime and global completion rate. Sets you marked as not interested come last.")).toBeInTheDocument()
     const headings = screen.getAllByRole('heading', {level: 3}).map((heading) => heading.textContent)
     expect(headings).toEqual(['PowerWash Simulator 2 – Pack', 'Desert Pack'])
     expect(screen.getByText('Missing avg unlock: 38.5%')).toBeInTheDocument()
@@ -1885,17 +2072,18 @@ describe('App Discovery view', () => {
     expect(screen.getByText('No unowned DLC with achievements found.')).toBeInTheDocument()
   })
 
-  test('has no tag filter panel and no context menu on its cards', async () => {
+  test('a right click on a card opens a menu with the not-interested toggle and no Disable item', async () => {
     __setWailsMocks({GetAppState: vi.fn(async () => dashboardState({discovery: [packCard()]}))})
     const user = userEvent.setup()
 
     render(App)
     await user.click(await screen.findByRole('button', {name: 'Discovery'}))
-    expect(screen.queryByLabelText(/Filter .* games by tag/)).not.toBeInTheDocument()
 
     const card = screen.getByRole('heading', {name: 'PowerWash Simulator 2 – Pack'}).closest('article')
     await fireEvent.contextMenu(card)
-    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).getAllByRole('button').map((button) => button.textContent)).toEqual(['Mark as not interested'])
+    expect(within(menu).queryByRole('button', {name: /Disable|Re-enable/})).not.toBeInTheDocument()
   })
 
   test('a typed letter starts the search on Discovery', async () => {
