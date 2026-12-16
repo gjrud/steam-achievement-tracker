@@ -57,7 +57,9 @@
     showDisabledReasonLabel
   } = $props()
 
-  let tagFilterVisible = $derived((activeView === 'suggestions' || activeView === 'completed' || activeView === 'discovery') && visibleTagFilterOptions.length > 0)
+  // Discovery always shows the panel (its All chip counts the view), even when no card is flagged and no chip is offered.
+  // Not completed and Completed show it only while a chip has a count.
+  let tagFilterVisible = $derived(activeView === 'discovery' || ((activeView === 'suggestions' || activeView === 'completed') && visibleTagFilterOptions.length > 0))
   let tagFilterLabel = $derived(activeView === 'completed' ? 'Filter completed games by tag' : activeView === 'discovery' ? 'Filter discovery games by tag' : 'Filter not completed games by tag')
   // Discovery entries are unowned DLC sets, rendered by the same GameCard as every other view. The user owns none of
   // the set, so it has no unlocks (empty bar, `0 / N`), and the set's global average unlock rate is the "Missing avg

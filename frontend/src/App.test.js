@@ -1402,14 +1402,66 @@ describe('App not interested flag', () => {
     expect(screen.getByRole('heading', {name: 'Desert Pack'})).toBeInTheDocument()
   })
 
-  test('a Discovery tag filter with no flagged card is not shown', async () => {
+  test('the Discovery tag filter resets to All when the last flagged card is cleared', async () => {
+    let flagged = true
+    const toggle = vi.fn(async () => {
+      flagged = false
+      return dashboardState({discovery: [pack(), pack({appid: 5000, groupId: 2, entryKey: '5000:2', name: 'Desert Pack', setName: 'Desert', gameName: 'Sand Game', globalAvgPercent: null, completedSets: 1})]})
+    })
+    __setWailsMocks({
+      GetAppState: vi.fn(async () => dashboardState({
+        discovery: [
+          pack({notInterested: flagged}),
+          pack({appid: 5000, groupId: 2, entryKey: '5000:2', name: 'Desert Pack', setName: 'Desert', gameName: 'Sand Game', globalAvgPercent: null, completedSets: 1})
+        ]
+      })),
+      ToggleGameNotInterested: toggle
+    })
+    const user = userEvent.setup()
+
+    render(App)
+    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+
+    const panel = await screen.findByLabelText('Filter discovery games by tag')
+    await user.click(within(panel).getByRole('button', {name: /^Not interested\s+1$/}))
+    expect(screen.queryByRole('heading', {name: 'Desert Pack'})).not.toBeInTheDocument()
+
+    await fireEvent.contextMenu(packCardEl())
+    await screen.findByRole('menu')
+    await user.click(screen.getByRole('button', {name: 'Clear not interested flag'}))
+
+    expect(toggle).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(chipLabels(panel)).toEqual(['All']))
+    expect(within(panel).getByRole('button', {name: /^All\s+2$/})).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', {name: 'Clear tag filter'})).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', {name: 'PowerWash Simulator 2 – Pack'})).toBeInTheDocument()
+    expect(screen.getByRole('heading', {name: 'Desert Pack'})).toBeInTheDocument()
+  })
+
+  test('the Discovery tag filter panel shows only the All chip while no card is flagged', async () => {
     __setWailsMocks({GetAppState: vi.fn(async () => dashboardState({discovery: [pack()]}))})
     const user = userEvent.setup()
 
     render(App)
     await user.click(await screen.findByRole('button', {name: 'Discovery'}))
 
-    expect(screen.queryByLabelText('Filter discovery games by tag')).not.toBeInTheDocument()
+    const panel = await screen.findByLabelText('Filter discovery games by tag')
+    expect(chipLabels(panel)).toEqual(['All'])
+    expect(within(panel).getByRole('button', {name: /^All\s+1$/})).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', {name: /^Not interested/})).not.toBeInTheDocument()
+  })
+
+  test('the Discovery tag filter panel stays visible with an empty list', async () => {
+    __setWailsMocks({GetAppState: vi.fn(async () => dashboardState({discovery: []}))})
+    const user = userEvent.setup()
+
+    render(App)
+    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+
+    const panel = await screen.findByLabelText('Filter discovery games by tag')
+    expect(chipLabels(panel)).toEqual(['All'])
+    expect(within(panel).getByRole('button', {name: /^All\s+0$/})).toBeInTheDocument()
+    expect(screen.getByText('No unowned DLC with achievements found.')).toBeInTheDocument()
   })
 
   test('the failed toggle on Discovery shows the error and keeps the card unflagged', async () => {

@@ -237,11 +237,20 @@ describe('DashboardShell Discovery view', () => {
     expect(screen.queryByLabelText('Filter not completed games by tag')).not.toBeInTheDocument()
   })
 
-  test('hides the Discovery tag filter panel when no chip is offered', () => {
+  test('shows the Discovery tag filter panel with only the All chip when no chip is offered', () => {
     render(DashboardShell, {props: realShell({filteredDiscovery: [card()], visibleTagFilterOptions: [], tagFilterCounts: {}, tagFilterGames: [card()]})})
 
-    expect(screen.queryByLabelText('Filter discovery games by tag')).not.toBeInTheDocument()
+    const panel = screen.getByLabelText('Filter discovery games by tag')
+    expect([...panel.querySelectorAll('.tag-filter')].map((chip) => chip.textContent)).toEqual(['All 1'])
     expect(searchBox()).toBeInTheDocument()
+  })
+
+  test('keeps the Discovery tag filter panel visible with an empty list', () => {
+    render(DashboardShell, {props: realShell({filteredDiscovery: [], visibleTagFilterOptions: [], tagFilterCounts: {}, tagFilterGames: []})})
+
+    const panel = screen.getByLabelText('Filter discovery games by tag')
+    expect([...panel.querySelectorAll('.tag-filter')].map((chip) => chip.textContent)).toEqual(['All 0'])
+    expect(screen.getByText('No unowned DLC with achievements found.')).toBeInTheDocument()
   })
 
   test('shows the empty state when there are no unowned DLC sets', () => {
@@ -258,7 +267,7 @@ describe('DashboardShell Discovery view', () => {
     expect(screen.queryByText('No unowned DLC with achievements found.')).not.toBeInTheDocument()
   })
 
-  test('shows the search box and, with no flagged card, no tag filter panel', () => {
+  test('shows the search box and, with no flagged card, a Discovery tag filter panel with only the All chip', () => {
     render(DashboardShell, {props: shellProps({
       activeView: 'discovery',
       filteredDiscovery: [card()],
@@ -268,6 +277,8 @@ describe('DashboardShell Discovery view', () => {
     })})
 
     expect(searchBox()).toBeInTheDocument()
-    expect(screen.queryByLabelText(/Filter .* games by tag/)).not.toBeInTheDocument()
+    const panel = screen.getByLabelText('Filter discovery games by tag')
+    expect([...panel.querySelectorAll('.tag-filter')].map((chip) => chip.textContent)).toEqual(['All 1'])
+    expect(screen.queryByLabelText(/Filter (not completed|completed) games by tag/)).not.toBeInTheDocument()
   })
 })
