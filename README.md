@@ -68,7 +68,7 @@ The dashboard shows the profile card, with the latest sync status and **Sync now
 
 ### Achievement sets
 
-A game with DLC or several sets (such as Team Fortress 2's class sets) gets one card per set. Each set is completed and disabled on its own, and a set shares its game's playtime. A DLC set you do not own is tagged **Not owned**, and its achievements are left out of the counters. Sets without achievements are not shown.
+A game with DLC or several sets (such as Team Fortress 2's class sets) gets one card per set. Each set is completed and disabled on its own, and a set shares its game's playtime. A DLC set you do not own is tagged **Not owned**, and its achievements are left out of the counters. Sets without achievements are not shown. A set that appears in a game you already synced is tagged **New achievements added** while it is not complete.
 
 ### Not completed
 
@@ -78,7 +78,7 @@ Games ranked by how close they are to being finished, with title search and tag 
 
 | Tag | Meaning |
 | --- | --- |
-| **New achievements added** | The game was complete before, but Steam has added locked achievements since. |
+| **New achievements added** | The game was complete before and Steam has added locked achievements since, or a new set appeared in a game you already synced and is not complete. |
 | **Almost there** | The game has playtime and a suggestion score of 40 or higher. |
 | **In progress** | The game has playtime and a score below 40. |
 | **Untouched** | The game has no recorded playtime. |

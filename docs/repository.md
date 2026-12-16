@@ -168,11 +168,15 @@ Used when a game's sync fails. Calls `UpsertOwnedGame` first (its own transactio
 
 Single read, no transaction. True when the app has an entry with `groupid<>0`, an entry with `total_achievements>0` (both for this profile), or the shared `games.has_achievements=1` row. `games.has_achievements` is cross-profile, so the answer can come from another profile's data. The syncer's empty-schema guard (`saveGameWithoutAchievements`, see [syncer.md](syncer.md)) calls it to tell an empty schema from Steam, which may be a failed answer, from a game that really has none.
 
+### `HasSyncedEntries(profileID, appID) (bool, error)`
+
+Single read, no transaction. True when the profile has a `game_snapshots` row for the app. Only `SaveGameSync` writes snapshots, so a placeholder row from `SaveGameWarning` does not count, and another profile's snapshots do not count. Entries pruned later (their `profile_games` rows gone, snapshots kept) still count, so a game whose sets all became ineligible stays scanned (provided it had at least one snapshot before; a game whose successful syncs so far all returned achievements but no eligible set wrote none, so it is still a first scan later. A game Steam reports with no achievements is different: `saveGameWithoutAchievements` stores its group-0 entry through `SaveGameSync`, which writes a snapshot, so it counts as scanned). The syncer calls it once per game, before `SaveGameSync` writes: a game with no snapshot is a first scan, so none of its sets is treated as new. The index `idx_game_snapshots_profile_id_appid_groupid_is_completed` (migration 4) serves the lookup through its `(profile_id, appid)` prefix; no index is added.
+
 ### Flag methods
 
 - `MarkGamePreviouslyCompleted(profileID, appID, groupID) error`: toggles `profile_game_flags.manual_was_completed` (insert with 1, or flip on conflict). Then recomputes on `profile_games`:
   - `was_completed = 1` if `is_completed = 1`, or a completed `game_snapshots` row exists for the entry, or the manual flag is set.
-  - `newly_incomplete = 1` if `is_completed = 0` and (a completed snapshot exists or the manual flag is set).
+  - `newly_incomplete = 1` if `is_completed = 0` and (a completed snapshot exists or the manual flag is set). This recomputes from completed snapshots and the manual flag only, so clearing the manual flag on a set flagged as new removes that flag, and later syncs do not re-derive it (see [syncer.md](syncer.md)).
   - Recomputes tags. If no `profile_games` row exists, returns `sql.ErrNoRows` and the transaction is rolled back, so the flag change is not kept.
 - `ToggleMissingAchievementsInDLC(profileID, appID, groupID) error`: flips `profile_game_flags.missing_achievements_in_dlc` (insert or flip) and runs `recomputeGameTagsTx` in one transaction, so a failed tag write rolls the flip back.
 - `DisableProfileGame(profileID, appID, groupID) error`: one transaction: upserts the flag with `disabled = 1`, `disabled_reason = 'manual'`, and deletes that entry's tags. Sibling sets of the same game are not affected.
@@ -190,7 +194,7 @@ Single read, no transaction. True when the app has an entry with `groupid<>0`, a
 - `Dashboard(profileID) (Dashboard, error)`: `Summary`, `LatestSyncRun`, then one `loadGameCards` pass, then the four lists are filtered and sorted from that one slice. The lists are consistent with each other. The cards share `Tags` slices and pointer fields when a card appears in two lists. Treat the result as read-only.
 - `GameCards(profileID, filter string) ([]GameCard, error)`: one list. Filter values: `suggestions`, `completed`, `warnings`, `disabled`. Any other value means `suggestions`.
 - `Summary(profileID) (Summary, error)`: totals (below).
-- `ProfileGame(profileID, appID, groupID) (ProfileGameState, error)`: one entry's state. When the entry has no `profile_games` row (pruned, or never synced), falls back to the flags and snapshots (`profileGameHistory`): `WasCompleted` is true if a completed snapshot exists or the manual flag is set; `Exists` stays false.
+- `ProfileGame(profileID, appID, groupID) (ProfileGameState, error)`: one entry's state. When the entry has no `profile_games` row (pruned, or never synced), falls back to the flags and snapshots (`profileGameHistory`): `WasCompleted` is true if a completed snapshot exists or the manual flag is set; `HasHistory` is true if any snapshot exists for the entry (the set was seen before); `Exists` stays false. `HasHistory` is filled only in this fallback: an existing row leaves it false.
 - `DisabledProfileGameIDs(profileID) (map[int64]bool, error)`: app ids the sync should skip. An app qualifies when every one of its `profile_games` entries has a disabled flag. An app with a `not_owned` flag and no entries also qualifies. Orphan disabled flags (no `profile_games` row, reason not `not_owned`) do not skip the app.
 
 ### The four lists
@@ -250,7 +254,7 @@ Tags are stored per entry in `profile_game_tags` and read into `GameCard.Tags`. 
 | `untouched` | stat | `playtime_forever <= 0`; not for DLC-not-owned | | `0 playtime` |
 | `almost_there` | stat | in progress and score `>= 40`; not for DLC-not-owned | score | completion, missing average, score text |
 | `in_progress` | stat | not completed, has achievements, has playtime, score `< 40`; not for DLC-not-owned | score | same text |
-| `new_achievements_added` | issue | not completed and `newly_incomplete = 1` | | `previously completed, now incomplete` |
+| `new_achievements_added` | issue | not completed and `newly_incomplete = 1` (set by a completed game that grew, or a new set of a scanned game, see [syncer.md](syncer.md)) | | `new achievements added, not completed` |
 | `missing_achievements_in_dlc` | issue | not completed and `missing_achievements_in_dlc` flag | | `manual DLC-missing flag` |
 | `dlc_not_owned` | issue | `dlc_not_owned = 1` | | `DLC for this set is not owned` |
 | `missing_cover_art` | issue | no cached cover file for the entry (after DLC fallback) | | `no cached cover image` |

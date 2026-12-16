@@ -220,7 +220,7 @@ One row per profile entry: `(profile, app, groupid)`. This is the dashboard card
 | `suggestion_score` | real | yes | | | |
 | `is_completed` | integer | no | | `0` | |
 | `was_completed` | integer | no | | `0` | Set by sync, or recomputed by `MarkGamePreviouslyCompleted`. |
-| `newly_incomplete` | integer | no | | `0` | Previously completed, now incomplete. |
+| `newly_incomplete` | integer | no | | `0` | Not complete, and either previously completed with new achievements added, or a new set of a game scanned before (see [syncer.md](syncer.md)). |
 | `sync_warning` | integer | no | | `0` | Latest sync for this entry failed. |
 | `dlc_not_owned` | integer | no | | `0` | DLC-bound set whose DLC the profile does not own. |
 | `last_error` | text | yes | | | |
@@ -281,7 +281,7 @@ Composite FK: `(appid, apiname)` references `achievements(appid, apiname)`.
 
 ### `game_snapshots`
 
-History of entry state: one row per entry each time its state changes (total, unlocked or completed) on a successful game sync. A sync that finds the latest snapshot unchanged adds no row. Migration 4 pruned the table to the latest row and the latest completed row per `(profile_id, appid, groupid)`, so older rows are gone. Used to derive `was_completed` for entries whose `profile_games` row was later pruned. `MarkGamePreviouslyCompleted` also reads it (see [repository.md](repository.md#flag-methods)) to compute `was_completed` and `newly_incomplete` for an existing entry.
+History of entry state: one row per entry each time its state changes (total, unlocked or completed) on a successful game sync. A sync that finds the latest snapshot unchanged adds no row. Migration 4 pruned the table to the latest row and the latest completed row per `(profile_id, appid, groupid)`, so older rows are gone. Used to derive `was_completed` for entries whose `profile_games` row was later pruned. `MarkGamePreviouslyCompleted` also reads it (see [repository.md](repository.md#flag-methods)) to compute `was_completed` and `newly_incomplete` for an existing entry. `HasSyncedEntries` reads it to tell a game scanned before from a first scan (served by `idx_game_snapshots_profile_id_appid_groupid_is_completed`, prefix `(profile_id, appid)`).
 
 | Column | Type | Null | Key | Default | Notes |
 | --- | --- | --- | --- | --- | --- |

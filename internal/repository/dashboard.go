@@ -255,14 +255,16 @@ func (r *Repository) ProfileGame(profileID, appID, groupID int64) (ProfileGameSt
 
 // profileGameHistory is the state of an entry without a profile_games row (its set was pruned, or never synced).
 // Manual flags are kept by pruning, so they are read from profile_game_flags; was_completed falls back to earlier
-// snapshots, mirroring how MarkGamePreviouslyCompleted derives it. Exists stays false.
+// snapshots, mirroring how MarkGamePreviouslyCompleted derives it. HasHistory is true when any snapshot exists for
+// the entry. Exists stays false.
 func (r *Repository) profileGameHistory(profileID, appID, groupID int64) (ProfileGameState, error) {
-	var manual, dlc, disabled, snapshotCompleted int
+	var manual, dlc, disabled, snapshotCompleted, snapshotSeen int
 	err := r.db.QueryRow(`select coalesce(f.manual_was_completed,0), coalesce(f.missing_achievements_in_dlc,0), coalesce(f.disabled,0),
-		exists(select 1 from game_snapshots s where s.profile_id=? and s.appid=? and s.groupid=? and s.is_completed=1)
+		exists(select 1 from game_snapshots s where s.profile_id=? and s.appid=? and s.groupid=? and s.is_completed=1),
+		exists(select 1 from game_snapshots h where h.profile_id=? and h.appid=? and h.groupid=?)
 		from (select 1) x
 		left join profile_game_flags f on f.profile_id=? and f.appid=? and f.groupid=?`,
-		profileID, appID, groupID, profileID, appID, groupID).Scan(&manual, &dlc, &disabled, &snapshotCompleted)
+		profileID, appID, groupID, profileID, appID, groupID, profileID, appID, groupID).Scan(&manual, &dlc, &disabled, &snapshotCompleted, &snapshotSeen)
 	if err != nil {
 		return ProfileGameState{}, err
 	}
@@ -271,6 +273,7 @@ func (r *Repository) profileGameHistory(profileID, appID, groupID int64) (Profil
 		ManualWasCompleted: manual == 1,
 		MissingDLC:         dlc == 1,
 		Disabled:           disabled == 1,
+		HasHistory:         snapshotSeen == 1,
 	}, nil
 }
 

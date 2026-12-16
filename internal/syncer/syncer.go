@@ -461,13 +461,22 @@ func (s *Service) saveGameWithoutAchievements(ctx context.Context, profile repos
 // saveEntries writes one successful game sync with the given entries, then refreshes the covers they show.
 // Entries may be empty (game has achievements but none is eligible); that prunes all entries of the game.
 func (s *Service) saveEntries(ctx context.Context, profile repository.Profile, game steam.OwnedGame, entries []setEntry, now string) error {
+	// Read once, before SaveGameSync writes: a game with no snapshot yet is a first scan, so none of its sets is new.
+	// Placeholder rows from SaveGameWarning do not count, and entries pruned earlier do (see HasSyncedEntries).
+	known, err := s.Repo.HasSyncedEntries(profile.ID, game.AppID)
+	if err != nil {
+		return err
+	}
 	sets := make([]repository.SetSyncUpdate, 0, len(entries))
 	for _, entry := range entries {
 		prev, err := s.Repo.ProfileGame(profile.ID, game.AppID, entry.GroupID)
 		if err != nil {
 			return err
 		}
-		sets = append(sets, setSyncUpdate(entry, prev))
+		// A new set: the game was scanned before, and this set has neither a row nor a snapshot. HasHistory keeps a
+		// set that was pruned and comes back from being treated as new.
+		newSet := known && !prev.Exists && !prev.HasHistory
+		sets = append(sets, setSyncUpdate(entry, prev, newSet))
 	}
 	update := repository.GameSyncUpdate{
 		ProfileID: profile.ID, AppID: game.AppID, Name: game.Name, PlaytimeForever: game.PlaytimeForever,
@@ -546,6 +555,8 @@ func withDefaultSets(sets []steam.AchievementSet, byGroup map[int64][]steam.SetA
 }
 
 // setEligible reports whether a set is shown at all. DLC ownership is not checked here; see dlcNotOwned.
+// Loosening this rule makes sets that already exist in Steam look new: they were ineligible, so they have no row and
+// no snapshot, and the next sync flags them as newly added while they are incomplete.
 func setEligible(set steam.AchievementSet) bool {
 	return !(set.Archived || set.DeveloperOnly || !set.Public)
 }
@@ -592,8 +603,9 @@ func buildSetEntry(appID int64, set steam.AchievementSet, achievements []steam.S
 }
 
 // setSyncUpdate converts an entry into its repository update. Completion and the was/newly-incomplete flags
-// are evaluated against the entry's own previous state.
-func setSyncUpdate(entry setEntry, prev repository.ProfileGameState) repository.SetSyncUpdate {
+// are evaluated against the entry's own previous state. newSet is set by saveEntries for a set that appeared in
+// a game already scanned (see newlyIncomplete).
+func setSyncUpdate(entry setEntry, prev repository.ProfileGameState, newSet bool) repository.SetSyncUpdate {
 	stats := entry.stats
 	isCompleted := stats.total > 0 && stats.unlocked == stats.total
 	score := stats.score
@@ -601,7 +613,7 @@ func setSyncUpdate(entry setEntry, prev repository.ProfileGameState) repository.
 		GroupID: entry.GroupID, Name: entry.Name, DLCAppID: entry.DLCAppID, DLCNotOwned: entry.DLCNotOwned, Order: entry.Order,
 		TotalAchievements: stats.total, UnlockedAchievements: stats.unlocked, CompletionPercent: stats.completion,
 		MissingAvgUnlock: stats.missingAvg, SuggestionScore: &score, IsCompleted: isCompleted,
-		WasCompleted: wasEverCompletedNow(prev, isCompleted), NewlyIncomplete: newlyIncomplete(prev, isCompleted, stats.total),
+		WasCompleted: wasEverCompletedNow(prev, isCompleted), NewlyIncomplete: newlyIncomplete(prev, isCompleted, stats.total, newSet),
 		Achievements: stats.records,
 	}
 }
@@ -704,8 +716,13 @@ func wasEverCompletedNow(prev repository.ProfileGameState, isCompleted bool) boo
 	return wasEverCompleted(prev) || isCompleted
 }
 
-func newlyIncomplete(prev repository.ProfileGameState, isCompleted bool, total int) bool {
+// newlyIncomplete reports whether an entry carries the new-achievements flag after this sync. A set that is new
+// to a game already scanned is flagged while it is not completed; the flag then sticks like the others.
+func newlyIncomplete(prev repository.ProfileGameState, isCompleted bool, total int, newSet bool) bool {
 	if incompleteAfterManualFlag(prev, isCompleted) {
+		return true
+	}
+	if newSet && !isCompleted {
 		return true
 	}
 	return incompleteAfterNewAchievements(prev, isCompleted, total)

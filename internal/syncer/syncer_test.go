@@ -1194,7 +1194,7 @@ func TestBuildSetEntriesPowerWashSimulatorBaseOnly(t *testing.T) {
 	if entry.GroupID != 0 || entry.ImageAppID != 2968420 || entry.stats.total != 40 || entry.stats.unlocked != 40 || entry.DLCNotOwned {
 		t.Fatalf("entry = %#v, want base 40/40 and not flagged", entry)
 	}
-	if !setSyncUpdate(entry, repository.ProfileGameState{}).IsCompleted || entry.stats.completion != 100 {
+	if !setSyncUpdate(entry, repository.ProfileGameState{}, false).IsCompleted || entry.stats.completion != 100 {
 		t.Fatalf("entry = %#v, want complete at 100%%", entry)
 	}
 	for _, unowned := range entries[1:] {
@@ -1285,7 +1285,7 @@ func TestBuildSetEntriesTF2ReplayCountsOnlyNonArchived(t *testing.T) {
 	if replayEntry.GroupID != 11 || replayEntry.stats.total != 4 || replayEntry.stats.unlocked != 4 {
 		t.Fatalf("replay entry = %#v, want 4/4", replayEntry)
 	}
-	if !setSyncUpdate(replayEntry, repository.ProfileGameState{}).IsCompleted {
+	if !setSyncUpdate(replayEntry, repository.ProfileGameState{}, false).IsCompleted {
 		t.Fatalf("replay entry = %#v, want completed with archived locked achievements", replayEntry)
 	}
 	if len(replayEntry.stats.records) != 8 {
@@ -1432,11 +1432,11 @@ func TestBuildSetEntriesMissingAverageUsesCountableLockedOnly(t *testing.T) {
 func TestSetSyncUpdateNewlyIncompleteWhenEntryGainsAchievements(t *testing.T) {
 	prev := repository.ProfileGameState{Exists: true, TotalAchievements: 4, UnlockedAchievements: 4, IsCompleted: true, WasCompleted: true}
 
-	grown := setSyncUpdate(setEntry{GroupID: 1, stats: achievementStats{total: 5, unlocked: 4}}, prev)
+	grown := setSyncUpdate(setEntry{GroupID: 1, stats: achievementStats{total: 5, unlocked: 4}}, prev, false)
 	if grown.IsCompleted || !grown.NewlyIncomplete || !grown.WasCompleted {
 		t.Fatalf("grown update = %#v, want newly incomplete and was completed", grown)
 	}
-	same := setSyncUpdate(setEntry{GroupID: 1, stats: achievementStats{total: 4, unlocked: 3}}, prev)
+	same := setSyncUpdate(setEntry{GroupID: 1, stats: achievementStats{total: 4, unlocked: 3}}, prev, false)
 	if same.NewlyIncomplete {
 		t.Fatalf("same-size update = %#v, want not newly incomplete (total did not grow)", same)
 	}

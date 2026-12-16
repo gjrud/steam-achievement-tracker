@@ -365,6 +365,22 @@ func (r *Repository) HasStoredAchievementData(profileID, appID int64) (bool, err
 	return found == 1, nil
 }
 
+// HasSyncedEntries reports whether the profile was scanned for the app before: a game_snapshots row exists for it.
+// Only SaveGameSync writes snapshots, so a placeholder row left by SaveGameWarning does not count. Entries pruned
+// later (their profile_games rows gone, snapshots kept) still count, so a game whose sets all became ineligible stays
+// scanned. The syncer uses it to tell a game scanned before from a first scan, so the first scan does not flag its
+// sets as newly added. Index idx_game_snapshots_profile_id_appid_groupid_is_completed (profile_id, appid, groupid,
+// is_completed, migration 4) serves the lookup through its (profile_id, appid) prefix; no index is added.
+func (r *Repository) HasSyncedEntries(profileID, appID int64) (bool, error) {
+	var found int
+	err := r.db.QueryRow(`select exists(select 1 from game_snapshots where profile_id=? and appid=?)`,
+		profileID, appID).Scan(&found)
+	if err != nil {
+		return false, err
+	}
+	return found == 1, nil
+}
+
 // notOwnedReasonSQL is the disabled_reason written by the not-owned sweep on conflict. An entry already
 // disabled manually keeps its manual reason, so a later re-own does not re-enable it.
 const notOwnedReasonSQL = `case when profile_game_flags.disabled=1 and profile_game_flags.disabled_reason='manual' then 'manual' else excluded.disabled_reason end`

@@ -205,7 +205,7 @@ func (i tagInserter) issueTags(f gameTagFacts) error {
 func issueTagCandidates(f gameTagFacts) []tagCandidate {
 	tags := make([]tagCandidate, 0, 5)
 	if f.isCompleted == 0 && f.newlyIncomplete == 1 {
-		tags = append(tags, tagCandidate{name: "new_achievements_added", reason: "previously completed, now incomplete"})
+		tags = append(tags, tagCandidate{name: "new_achievements_added", reason: "new achievements added, not completed"})
 	}
 	if f.isCompleted == 0 && f.missingDLC == 1 {
 		tags = append(tags, tagCandidate{name: "missing_achievements_in_dlc", reason: "manual DLC-missing flag"})
