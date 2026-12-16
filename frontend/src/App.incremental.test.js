@@ -321,7 +321,9 @@ describe('App incremental card grid with IntersectionObserver', () => {
     const user = userEvent.setup()
 
     await user.click(screen.getByRole('button', {name: 'Completed'}))
-    expect(await screen.findByText('120 results')).toBeInTheDocument()
+    expect(await screen.findByRole('button', {name: 'Show more (48 of 120)'})).toBeInTheDocument()
+    expect(screen.getByRole('button', {name: 'Completed'})).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', {name: 'Not completed'})).not.toHaveAttribute('aria-current')
     expect(cardCount()).toBe(48)
 
     await user.click(screen.getByRole('button', {name: 'Not completed'}))
@@ -414,7 +416,7 @@ describe('App incremental card grid with IntersectionObserver', () => {
     expect([...io.latest.targets]).toEqual([newBox])
   })
 
-  test('keeps the full counts in the All chip and the Completed pill', async () => {
+  test('keeps the full counts in the All chip and the Completed list', async () => {
     stubIntersectionObserver()
     await renderDashboard()
     const user = userEvent.setup()
@@ -424,7 +426,9 @@ describe('App incremental card grid with IntersectionObserver', () => {
 
     await user.click(screen.getByRole('button', {name: 'Completed'}))
 
-    expect(await screen.findByText('120 results')).toBeInTheDocument()
+    expect(await screen.findByRole('button', {name: 'Show more (48 of 120)'})).toBeInTheDocument()
+    expect(screen.getByRole('button', {name: 'Completed'})).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', {name: 'Not completed'})).not.toHaveAttribute('aria-current')
     expect(cardCount()).toBe(48)
   })
 

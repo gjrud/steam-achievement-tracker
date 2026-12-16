@@ -138,17 +138,18 @@ describe('DashboardShell Discovery view', () => {
   })
   const bodyOf = (article) => [...article.querySelector('.game-body').children].map((el) => el.tagName.toLowerCase() + (el.className ? `.${el.className}` : ''))
 
-  test('renders each Discovery entry through GameCard under the Discovery heading and intro line', () => {
-    render(DashboardShell, {props: realShell({
+  test('renders each Discovery entry through GameCard as a bare grid, with no section header or count', () => {
+    const {container} = render(DashboardShell, {props: realShell({
       filteredDiscovery: [card(), card({appid: 5000, groupId: 2, entryKey: '5000:2', name: 'Other Pack', gameName: 'Other Game', globalAvgPercent: null, playtimeForever: 0})]
     })})
 
-    expect(screen.getByRole('heading', {name: 'Discovery'})).toBeInTheDocument()
-    expect(screen.getByText("DLC achievement sets you don't own, ranked by completed sets in the game, playtime and global completion rate. Sets you marked as not interested come last.")).toBeInTheDocument()
     expect(screen.getByRole('heading', {name: 'PowerWash Simulator 2 – Pack'})).toBeInTheDocument()
     expect(screen.getByRole('heading', {name: 'Other Pack'})).toBeInTheDocument()
     expect(screen.queryByText('PowerWash Simulator 2')).not.toBeInTheDocument()
-    expect(screen.getByText('2 results')).toBeInTheDocument()
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+    expect(container.querySelector('.game-grid')).toBeInTheDocument()
+    expect(container.querySelector('.section-block')).not.toBeInTheDocument()
+    expect(container.querySelector('.pill')).not.toBeInTheDocument()
   })
 
   test('a card shows chips Set, DLC, Not owned in tag order, an empty bar, 0 / N with playtime and one missing-avg line', () => {
@@ -247,13 +248,13 @@ describe('DashboardShell Discovery view', () => {
     render(DashboardShell, {props: shellProps({activeView: 'discovery', filteredDiscovery: []})})
 
     expect(screen.getByText('No unowned DLC with achievements found.')).toBeInTheDocument()
-    expect(screen.queryByText('No matching games.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No games match the current filters.')).not.toBeInTheDocument()
   })
 
   test('shows the no-results state when the search filters every card out', () => {
     render(DashboardShell, {props: shellProps({activeView: 'discovery', filteredDiscovery: [], viewFiltered: true, viewSearch: 'zzz'})})
 
-    expect(screen.getByText('No matching games.')).toBeInTheDocument()
+    expect(screen.getByText('No games match the current filters.')).toBeInTheDocument()
     expect(screen.queryByText('No unowned DLC with achievements found.')).not.toBeInTheDocument()
   })
 

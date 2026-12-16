@@ -584,7 +584,7 @@ describe('App dashboard views', () => {
     await user.click(screen.getByRole('button', {name: 'Completed'}))
     await user.type(screen.getByPlaceholderText('Search games in this view'), 'missing title')
 
-    expect(screen.getByText('No matching games.')).toBeInTheDocument()
+    expect(screen.getByText('No games match the current filters.')).toBeInTheDocument()
   })
 
   test('shows fresh sync failures as sync errors, not no achievements', async () => {
@@ -886,11 +886,31 @@ describe('App dashboard views', () => {
     expect(screen.queryByRole('heading', {name: 'Completed Missing Art'})).not.toBeInTheDocument()
 
     await user.type(screen.getByPlaceholderText('Search games in this view'), 'portal')
-    expect(screen.getByText('No matching games.')).toBeInTheDocument()
+    expect(screen.getByText('No games match the current filters.')).toBeInTheDocument()
 
     await user.click(within(panel).getByRole('button', {name: 'Clear tag filter'}))
     expect(screen.getByRole('heading', {name: 'Portal'})).toBeInTheDocument()
     expect(screen.queryByRole('heading', {name: 'Completed DLC Pack'})).not.toBeInTheDocument()
+  })
+
+  test('Completed renders a bare grid with no section header, count or pill', async () => {
+    __setWailsMocks({
+      GetAppState: vi.fn(async () => dashboardState({
+        completed: [game({appid: 6, name: 'Portal', tags: ['completed'], isCompleted: true, completionPercent: 100, unlockedAchievements: 15, totalAchievements: 15})]
+      }))
+    })
+    const user = userEvent.setup()
+
+    const {container} = render(App)
+
+    await user.click(await screen.findByRole('button', {name: 'Completed'}))
+
+    expect(await screen.findByRole('heading', {name: 'Portal'})).toBeInTheDocument()
+    expect(screen.queryByRole('heading', {level: 2})).not.toBeInTheDocument()
+    expect(container.querySelector('.section-block')).not.toBeInTheDocument()
+    expect(container.querySelector('.pill')).not.toBeInTheDocument()
+    expect(screen.queryByText(/\d+ results/)).not.toBeInTheDocument()
+    expect(container.querySelector('.game-grid')).toBeInTheDocument()
   })
 
   test('resets the tag filter when switching between Not completed and Completed', async () => {
@@ -1376,7 +1396,7 @@ describe('App not interested flag', () => {
     expect(screen.queryByRole('heading', {name: 'Desert Pack'})).not.toBeInTheDocument()
 
     await user.type(screen.getByPlaceholderText('Search games in this view'), 'desert')
-    expect(screen.getByText('No matching games.')).toBeInTheDocument()
+    expect(screen.getByText('No games match the current filters.')).toBeInTheDocument()
 
     await user.click(within(panel).getByRole('button', {name: 'Clear tag filter'}))
     expect(screen.getByRole('heading', {name: 'Desert Pack'})).toBeInTheDocument()
@@ -1995,7 +2015,7 @@ describe('App Discovery view', () => {
     completedSets: 1
   })
 
-  test('the Discovery tab is third and shows the cards in backend order with the intro line', async () => {
+  test('the Discovery tab is third and shows the cards in backend order with no section header', async () => {
     __setWailsMocks({GetAppState: vi.fn(async () => dashboardState({discovery: [packCard(), otherCard()]}))})
     const user = userEvent.setup()
 
@@ -2006,9 +2026,11 @@ describe('App Discovery view', () => {
 
     await user.click(screen.getByRole('button', {name: 'Discovery'}))
 
-    expect(await screen.findByRole('heading', {name: 'Discovery'})).toBeInTheDocument()
+    expect(await screen.findByRole('heading', {name: 'PowerWash Simulator 2 – Pack'})).toBeInTheDocument()
     expect(screen.getByRole('button', {name: 'Discovery'})).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByText("DLC achievement sets you don't own, ranked by completed sets in the game, playtime and global completion rate. Sets you marked as not interested come last.")).toBeInTheDocument()
+    expect(screen.queryByRole('heading', {name: 'Discovery'})).not.toBeInTheDocument()
+    expect(screen.queryByText(/ranked by completed sets/)).not.toBeInTheDocument()
+    expect(screen.queryByText('2 results')).not.toBeInTheDocument()
     const headings = screen.getAllByRole('heading', {level: 3}).map((heading) => heading.textContent)
     expect(headings).toEqual(['PowerWash Simulator 2 – Pack', 'Desert Pack'])
     expect(screen.getByText('Missing avg unlock: 38.5%')).toBeInTheDocument()
@@ -2058,7 +2080,7 @@ describe('App Discovery view', () => {
 
     await user.clear(search)
     await user.type(search, 'zzz')
-    expect(screen.getByText('No matching games.')).toBeInTheDocument()
+    expect(screen.getByText('No games match the current filters.')).toBeInTheDocument()
     expect(screen.queryByRole('heading', {name: 'Desert Pack'})).not.toBeInTheDocument()
   })
 
