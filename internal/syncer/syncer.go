@@ -546,8 +546,8 @@ type setEntry struct {
 // non-archived achievement. DLC ownership does not hide a set here: a DLC-bound set (groupid != 0, dlcappid != 0)
 // the player does not own is returned flagged DLCNotOwned. saveEntries then skips such a set unless it is already
 // stored for the profile, so an unowned DLC set that is new is not added.
-// A DLC group counts as owned when it is present in the user response or the player has any unlocked
-// achievement in it. Achievements whose groupid has no set metadata get a default set (see withDefaultSets).
+// A DLC group counts as owned when it is present in the user response and not flagged is_achievable:false, or the
+// player has any unlocked achievement in it. Achievements whose groupid has no set metadata get a default set (see withDefaultSets).
 // Totals count non-archived achievements only. Archived achievements are kept in the entry records.
 // The result follows the schema set order; duplicate groupids keep the first set.
 func buildSetEntries(appID int64, game steam.GameAchievements, user steam.UserAchievements) []setEntry {
@@ -603,9 +603,12 @@ func setEligible(set steam.AchievementSet) bool {
 	return !(set.Archived || set.DeveloperOnly || !set.Public)
 }
 
-// dlcNotOwned reports a DLC-bound set whose DLC the player does not own: no group flag and no unlocked achievement.
+// dlcNotOwned reports a DLC-bound set whose DLC the player does not own: its group is absent from the user response
+// or flagged is_achievable:false, and no achievement is unlocked. Steam keeps an unowned DLC's group in the response
+// with is_achievable:false, so a bare group entry is not proof of ownership.
 func dlcNotOwned(set steam.AchievementSet, achievements []steam.SetAchievement, user steam.UserAchievements) bool {
-	return set.GroupID != 0 && set.DLCAppID != 0 && !user.Groups[set.GroupID] && !anyUnlocked(achievements, user)
+	notOwnedGroup := !user.Groups[set.GroupID] || user.NotAchievable[set.GroupID]
+	return set.GroupID != 0 && set.DLCAppID != 0 && notOwnedGroup && !anyUnlocked(achievements, user)
 }
 
 // anyUnlocked reports whether the player has unlocked at least one of the given achievements.

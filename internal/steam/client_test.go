@@ -983,6 +983,36 @@ func TestGetUserAchievementsDLCOwnedGroupsPresent(t *testing.T) {
 	}
 }
 
+// An unowned DLC's group is present with is_achievable:false. Presence stays in Groups; the flag lands in NotAchievable.
+func TestGetUserAchievementsNotAchievableGroupFlag(t *testing.T) {
+	client, _, closeServer := testSetClient(t, map[string]fixtureResponse{
+		userAchievementsPath: {eresult: "1", body: `{"response":{"achievements":[
+			{"internal_key":1,"unlocked":true,"unlock_time":10}],
+			"groups":[
+			{"groupid":0,"is_achievable":true,"completed_achievements":61,"is_completed":false,"time_completed":0},
+			{"groupid":1,"is_achievable":false,"completed_achievements":0,"is_completed":false,"time_completed":0},
+			{"groupid":2,"is_achievable":"true","completed_achievements":0,"is_completed":false,"time_completed":0},
+			{"groupid":3,"completed_achievements":0,"is_completed":false,"time_completed":0},
+			{"groupid":4,"is_achievable":"false","completed_achievements":0,"is_completed":false,"time_completed":0},
+			{"groupid":5,"is_achievable":null,"completed_achievements":0,"is_completed":false,"time_completed":0}]}}`},
+	})
+	defer closeServer()
+
+	user, err := client.GetUserAchievements(context.Background(), testSteamID, 1217060)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(user.Groups) != 6 || !user.Groups[0] || !user.Groups[1] || !user.Groups[2] || !user.Groups[3] || !user.Groups[4] || !user.Groups[5] {
+		t.Fatalf("groups = %#v, want 0 through 5 present", user.Groups)
+	}
+	if len(user.NotAchievable) != 2 || !user.NotAchievable[1] || !user.NotAchievable[4] {
+		t.Fatalf("not achievable = %#v, want groups 1 (bool false) and 4 (string \"false\")", user.NotAchievable)
+	}
+	if user.NotAchievable[0] || user.NotAchievable[2] || user.NotAchievable[3] || user.NotAchievable[5] {
+		t.Fatalf("not achievable = %#v, want groups 0, 2, 3 and 5 (true, \"true\", absent, null) unmarked", user.NotAchievable)
+	}
+}
+
 func TestGetUserAchievementsEResultHandling(t *testing.T) {
 	t.Run("no match is empty without error", func(t *testing.T) {
 		client, log, closeServer := testSetClient(t, map[string]fixtureResponse{
@@ -994,7 +1024,7 @@ func TestGetUserAchievementsEResultHandling(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if user.Unlocked == nil || user.Groups == nil || len(user.Unlocked) != 0 || len(user.Groups) != 0 {
+		if user.Unlocked == nil || user.Groups == nil || user.NotAchievable == nil || len(user.Unlocked) != 0 || len(user.Groups) != 0 || len(user.NotAchievable) != 0 {
 			t.Fatalf("user = %#v, want empty non-nil maps", user)
 		}
 		if log.attemptCount(userAchievementsPath) != 1 {

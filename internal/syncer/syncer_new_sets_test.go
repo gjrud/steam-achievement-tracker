@@ -1,12 +1,109 @@
 package syncer
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/gjrud/steam-achievement-tracker/internal/repository"
 	"github.com/gjrud/steam-achievement-tracker/internal/steam"
 )
+
+// userAnswerWithGroups renders a user answer whose groups are given as raw JSON objects, so each group can carry
+// is_achievable exactly as Steam sends it (true, false, absent). The unlocked keys are rendered as in userJSON.
+func userAnswerWithGroups(unlocked []int64, groups ...string) string {
+	as := make([]string, 0, len(unlocked))
+	for _, key := range unlocked {
+		as = append(as, fmt.Sprintf(`{"internal_key":%d,"unlocked":true,"unlock_time":1700000000}`, key))
+	}
+	return fmt.Sprintf(`{"response":{"achievements":[%s],"groups":[%s]}}`, strings.Join(as, ","), strings.Join(groups, ","))
+}
+
+// Regression (real shape of app 1217060): an unowned DLC 2111850 group is present in the user answer with
+// is_achievable:false and nothing unlocked. On a first scan it is not stored; it is listed for Discovery instead.
+func TestFullSyncDLCNotAchievableFirstScanIsListedNotStored(t *testing.T) {
+	paths := testPaths(t)
+	repo := openTestRepository(t, paths)
+	profile := testProfile(t, repo)
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 1217060, Name: "Achievable Flag", PlaytimeForever: 10}})
+	fake.gameBody[1217060] = gameJSON(
+		[]groupFixture{{id: 0}, {id: 1, name: "Unowned DLC", dlc: 2111850}},
+		[]achFixture{
+			{name: "BASE", key: 1, group: 0},
+			{name: "DLC_1", key: 2, group: 1}, {name: "DLC_2", key: 3, group: 1}, {name: "DLC_3", key: 4, group: 1},
+			{name: "DLC_4", key: 5, group: 1}, {name: "DLC_5", key: 6, group: 1}, {name: "DLC_6", key: 7, group: 1},
+		},
+	)
+	fake.userBody[1217060] = userAnswerWithGroups([]int64{1},
+		`{"groupid":0,"is_achievable":true,"completed_achievements":1}`,
+		`{"groupid":1,"is_achievable":false,"completed_achievements":0}`,
+	)
+	runFullSyncOK(t, repo, fake, profile)
+
+	if state := requireProfileGame(t, repo, profile.ID, 1217060, 1); state.Exists {
+		t.Fatalf("unowned DLC set state = %#v, want no entry on first scan", state)
+	}
+	if cards := cardsForApp(allCards(t, repo, profile.ID), 1217060); len(cards) != 1 || cards[0].GroupID != 0 {
+		t.Fatalf("cards = %#v, want base entry only", cards)
+	}
+	if n := faultInt(t, paths, `select count(*) from profile_unowned_dlc_sets where profile_id=? and appid=1217060 and groupid=1 and dlcappid=2111850 and total_achievements=6`, profile.ID); n != 1 {
+		t.Fatalf("listed unowned DLC row count = %d, want 1", n)
+	}
+	if card, ok := discoveryCardByKey(t, repo, profile.ID, "1217060:1"); !ok || card.DLCAppID != 2111850 || card.TotalAchievements != 6 {
+		t.Fatalf("discovery card = %#v (found %v), want the unowned DLC set 1217060:1 with 6 achievements", card, ok)
+	}
+	requireNoNewAchievementsFlag(t, repo, profile.ID, 1217060)
+}
+
+// Regression (real shape of app 1217060): a DLC set stored while owned stays stored when Steam flips its group to
+// is_achievable:false with no unlocks. It is kept and flagged dlc_not_owned, and the flip itself adds no
+// new-set or new_achievements_added tag.
+func TestFullSyncDLCNotAchievableFlipKeepsStoredSet(t *testing.T) {
+	paths := testPaths(t)
+	repo := openTestRepository(t, paths)
+	profile := testProfile(t, repo)
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 1217061, Name: "Achievable Flip", PlaytimeForever: 10}})
+	fake.gameBody[1217061] = gameJSON(
+		[]groupFixture{{id: 0}, {id: 1, name: "Unowned DLC", dlc: 2111850}},
+		[]achFixture{
+			{name: "BASE", key: 1, group: 0},
+			{name: "DLC_1", key: 2, group: 1}, {name: "DLC_2", key: 3, group: 1}, {name: "DLC_3", key: 4, group: 1},
+			{name: "DLC_4", key: 5, group: 1}, {name: "DLC_5", key: 6, group: 1}, {name: "DLC_6", key: 7, group: 1},
+		},
+	)
+	fake.userBody[1217061] = userAnswerWithGroups([]int64{1},
+		`{"groupid":0,"is_achievable":true,"completed_achievements":1}`,
+		`{"groupid":1,"is_achievable":true,"completed_achievements":0}`,
+	)
+	runFullSyncOK(t, repo, fake, profile)
+	if set := requireProfileGame(t, repo, profile.ID, 1217061, 1); !set.Exists || set.DLCNotOwned {
+		t.Fatalf("owned DLC set = %#v, want stored and not dlc_not_owned", set)
+	}
+
+	fake.userBody[1217061] = userAnswerWithGroups([]int64{1},
+		`{"groupid":0,"is_achievable":true,"completed_achievements":1}`,
+		`{"groupid":1,"is_achievable":false,"completed_achievements":0}`,
+	)
+	for sync := 1; sync <= 2; sync++ {
+		runFullSyncOK(t, repo, fake, profile)
+		set := requireProfileGame(t, repo, profile.ID, 1217061, 1)
+		if !set.Exists || !set.DLCNotOwned || set.NewlyIncomplete {
+			t.Fatalf("sync %d: stored set after flip = %#v, want kept, dlc_not_owned, not newly incomplete", sync, set)
+		}
+		// A stored dlc_not_owned entry is left out of the game views (Discovery lists it), so its tags are read from the table.
+		if n := faultInt(t, paths, `select count(*) from profile_game_tags where profile_id=? and appid=1217061 and groupid=1 and tag='dlc_not_owned'`, profile.ID); n != 1 {
+			t.Fatalf("sync %d: dlc_not_owned tag rows = %d, want 1", sync, n)
+		}
+		if n := faultInt(t, paths, `select count(*) from profile_game_tags where profile_id=? and appid=1217061 and tag='new_achievements_added'`, profile.ID); n != 0 {
+			t.Fatalf("sync %d: new_achievements_added tag rows = %d, want 0 (the flip adds no new set)", sync, n)
+		}
+		requireNoNewAchievementsFlag(t, repo, profile.ID, 1217061)
+		if _, ok := discoveryCardByKey(t, repo, profile.ID, "1217061:1"); !ok {
+			t.Fatalf("sync %d: stored unowned DLC set is not in Discovery", sync)
+		}
+	}
+}
 
 // setGameResponse sets the game and user answers of one app for the next sync. The user answer lists every
 // given group as present, so no DLC set is taken as not owned (these fixtures have no DLC binding).

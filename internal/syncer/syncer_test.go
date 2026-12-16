@@ -1357,6 +1357,60 @@ func TestBuildSetEntriesDLCNotOwnedWithoutUnlocksOrGroupFlag(t *testing.T) {
 	}
 }
 
+// Steam keeps an unowned DLC's group in the user response with is_achievable:false. That group is not owned.
+func TestBuildSetEntriesDLCNotAchievableGroupIsNotOwned(t *testing.T) {
+	game := pws2Game()
+	user := steam.UserAchievements{
+		Unlocked:      unlockedKeys(keysBetween(1, 40)...),
+		Groups:        groupSet(0, 1, 2),
+		NotAchievable: groupSet(1),
+	}
+
+	entries := buildSetEntries(2968420, game, user)
+	if len(entries) != 3 {
+		t.Fatalf("entries = %#v, want base plus both DLC sets", entries)
+	}
+	if !entries[1].DLCNotOwned || entries[2].DLCNotOwned {
+		t.Fatalf("DLC flags = %v, %v; want DLC 1 flagged (is_achievable:false, no unlocks), DLC 2 unflagged", entries[1].DLCNotOwned, entries[2].DLCNotOwned)
+	}
+}
+
+// An is_achievable:false group with an unlocked achievement is still owned: the unlock proves the DLC.
+func TestBuildSetEntriesDLCNotAchievableWithUnlockIsOwned(t *testing.T) {
+	game := pws2Game()
+	user := steam.UserAchievements{
+		Unlocked:      unlockedKeys(append(keysBetween(1, 40), 41)...),
+		Groups:        groupSet(0, 1),
+		NotAchievable: groupSet(1),
+	}
+
+	entries := buildSetEntries(2968420, game, user)
+	if len(entries) != 3 {
+		t.Fatalf("entries = %#v, want base plus both DLC sets", entries)
+	}
+	if entries[1].DLCNotOwned {
+		t.Fatal("DLC 1 flagged not owned despite an unlocked achievement, want owned")
+	}
+}
+
+// A group present without an is_achievable flag stays owned, as before the flag was read.
+func TestBuildSetEntriesDLCPresentWithoutAchievableFlagIsOwned(t *testing.T) {
+	game := pws2Game()
+	user := steam.UserAchievements{
+		Unlocked:      unlockedKeys(keysBetween(1, 40)...),
+		Groups:        groupSet(0, 1),
+		NotAchievable: map[int64]bool{},
+	}
+
+	entries := buildSetEntries(2968420, game, user)
+	if len(entries) != 3 {
+		t.Fatalf("entries = %#v, want base plus both DLC sets", entries)
+	}
+	if entries[1].DLCNotOwned {
+		t.Fatal("DLC 1 flagged not owned though its group is present without is_achievable:false, want owned")
+	}
+}
+
 func TestBuildSetEntriesSynthesizesDefaultSetForMissingMetadata(t *testing.T) {
 	game := steam.GameAchievements{
 		Sets: []steam.AchievementSet{{GroupID: 0, Name: "", Public: true}},

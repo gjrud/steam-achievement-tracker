@@ -205,7 +205,7 @@ type SetSyncUpdate struct {
 	GroupID              int64
 	Name                 string // set name from Steam ("" for base set)
 	DLCAppID             int64  // 0 unless the set is bound to a DLC
-	DLCNotOwned          bool   // DLC-bound set whose DLC the profile does not own (no group flag, no unlock)
+	DLCNotOwned          bool   // DLC-bound set whose DLC the profile does not own (group absent or is_achievable:false, no unlock)
 	Order                int
 	TotalAchievements    int
 	UnlockedAchievements int
