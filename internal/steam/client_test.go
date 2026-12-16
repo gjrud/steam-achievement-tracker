@@ -975,6 +975,9 @@ func TestGetUserAchievementsDLCOwnedGroupsPresent(t *testing.T) {
 	if len(user.Groups) != 3 || !user.Groups[0] || !user.Groups[1] || !user.Groups[2] {
 		t.Fatalf("groups = %#v, want 0, 1 and 2", user.Groups)
 	}
+	if len(user.NotAchievable) != 0 {
+		t.Fatalf("not achievable = %#v, want none: the owned DLC groups are is_achievable:true", user.NotAchievable)
+	}
 	if len(user.Unlocked) != 42 {
 		t.Fatalf("unlocked = %d, want 42", len(user.Unlocked))
 	}
@@ -994,22 +997,73 @@ func TestGetUserAchievementsNotAchievableGroupFlag(t *testing.T) {
 			{"groupid":2,"is_achievable":"true","completed_achievements":0,"is_completed":false,"time_completed":0},
 			{"groupid":3,"completed_achievements":0,"is_completed":false,"time_completed":0},
 			{"groupid":4,"is_achievable":"false","completed_achievements":0,"is_completed":false,"time_completed":0},
-			{"groupid":5,"is_achievable":null,"completed_achievements":0,"is_completed":false,"time_completed":0}]}}`},
+			{"groupid":5,"is_achievable":null,"completed_achievements":0,"is_completed":false,"time_completed":0},
+			{"groupid":6,"is_achievable":"yes","completed_achievements":0,"is_completed":false,"time_completed":0},
+			{"groupid":7,"is_achievable":"","completed_achievements":0,"is_completed":false,"time_completed":0},
+			{"groupid":8,"is_achievable":0,"completed_achievements":0,"is_completed":false,"time_completed":0},
+			{"groupid":9,"is_achievable":1,"completed_achievements":0,"is_completed":false,"time_completed":0},
+			{"groupid":10,"is_achievable":{"unexpected":true},"completed_achievements":0,"is_completed":false,"time_completed":0},
+			{"groupid":11,"is_achievable":"0","completed_achievements":0,"is_completed":false,"time_completed":0}]}}`},
 	})
 	defer closeServer()
 
 	user, err := client.GetUserAchievements(context.Background(), testSteamID, 1217060)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("an unrecognised is_achievable value must not fail the call: %v", err)
 	}
-	if len(user.Groups) != 6 || !user.Groups[0] || !user.Groups[1] || !user.Groups[2] || !user.Groups[3] || !user.Groups[4] || !user.Groups[5] {
-		t.Fatalf("groups = %#v, want 0 through 5 present", user.Groups)
+	if len(user.Groups) != 12 {
+		t.Fatalf("groups = %#v, want 0 through 11 present", user.Groups)
 	}
-	if len(user.NotAchievable) != 2 || !user.NotAchievable[1] || !user.NotAchievable[4] {
-		t.Fatalf("not achievable = %#v, want groups 1 (bool false) and 4 (string \"false\")", user.NotAchievable)
+	for id := int64(0); id <= 11; id++ {
+		if !user.Groups[id] {
+			t.Fatalf("groups = %#v, want group %d present", user.Groups, id)
+		}
 	}
-	if user.NotAchievable[0] || user.NotAchievable[2] || user.NotAchievable[3] || user.NotAchievable[5] {
-		t.Fatalf("not achievable = %#v, want groups 0, 2, 3 and 5 (true, \"true\", absent, null) unmarked", user.NotAchievable)
+	if len(user.NotAchievable) != 4 || !user.NotAchievable[1] || !user.NotAchievable[4] || !user.NotAchievable[8] || !user.NotAchievable[11] {
+		t.Fatalf("not achievable = %#v, want groups 1 (bool false), 4 (string \"false\"), 8 (number 0) and 11 (string \"0\")", user.NotAchievable)
+	}
+	for _, id := range []int64{0, 2, 3, 5, 6, 7, 9, 10} {
+		if user.NotAchievable[id] {
+			t.Fatalf("not achievable = %#v, want group %d (true, \"true\", absent, null, \"yes\", \"\", 1, object) unmarked", user.NotAchievable, id)
+		}
+	}
+}
+
+// notAchievableFlag decodes is_achievable leniently: only a clear false is true, and no value makes the decode fail.
+func TestNotAchievableFlagDecode(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{"bool false", `false`, true},
+		{"string false", `"false"`, true},
+		{"string FALSE", `"FALSE"`, true},
+		{"number 0", `0`, true},
+		{"string 0", `"0"`, true},
+		{"float 0.0", `0.0`, true},
+		{"number 1e999 overflows", `1e999`, false},
+		{"string NaN", `"NaN"`, false},
+		{"quoted false with inner spaces", `" false "`, false},
+		{"bool true", `true`, false},
+		{"string true", `"true"`, false},
+		{"number 1", `1`, false},
+		{"empty string", `""`, false},
+		{"null", `null`, false},
+		{"string yes", `"yes"`, false},
+		{"object", `{}`, false},
+		{"array", `[]`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var flag notAchievableFlag
+			if err := flag.UnmarshalJSON([]byte(tt.raw)); err != nil {
+				t.Fatalf("UnmarshalJSON(%s) error = %v, want nil", tt.raw, err)
+			}
+			if bool(flag) != tt.want {
+				t.Fatalf("UnmarshalJSON(%s) = %v, want %v", tt.raw, bool(flag), tt.want)
+			}
+		})
 	}
 }
 

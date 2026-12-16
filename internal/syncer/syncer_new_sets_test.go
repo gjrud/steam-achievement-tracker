@@ -58,7 +58,7 @@ func TestFullSyncDLCNotAchievableFirstScanIsListedNotStored(t *testing.T) {
 
 // Regression (real shape of app 1217060): a DLC set stored while owned stays stored when Steam flips its group to
 // is_achievable:false with no unlocks. It is kept and flagged dlc_not_owned, and the flip itself adds no
-// new-set or new_achievements_added tag.
+// new-set or new_achievements_added tag. When Steam stops flagging it, the set is owned again: unflagged and out of Discovery.
 func TestFullSyncDLCNotAchievableFlipKeepsStoredSet(t *testing.T) {
 	paths := testPaths(t)
 	repo := openTestRepository(t, paths)
@@ -102,6 +102,22 @@ func TestFullSyncDLCNotAchievableFlipKeepsStoredSet(t *testing.T) {
 		if _, ok := discoveryCardByKey(t, repo, profile.ID, "1217061:1"); !ok {
 			t.Fatalf("sync %d: stored unowned DLC set is not in Discovery", sync)
 		}
+	}
+
+	// Steam stops flagging the group: the stored set is owned again, so it leaves Discovery and the flag is cleared.
+	fake.userBody[1217061] = userAnswerWithGroups([]int64{1},
+		`{"groupid":0,"is_achievable":true,"completed_achievements":1}`,
+		`{"groupid":1,"is_achievable":true,"completed_achievements":0}`,
+	)
+	runFullSyncOK(t, repo, fake, profile)
+	if set := requireProfileGame(t, repo, profile.ID, 1217061, 1); !set.Exists || set.DLCNotOwned {
+		t.Fatalf("flip back: set = %#v, want stored and not dlc_not_owned", set)
+	}
+	if n := faultInt(t, paths, `select count(*) from profile_game_tags where profile_id=? and appid=1217061 and groupid=1 and tag='dlc_not_owned'`, profile.ID); n != 0 {
+		t.Fatalf("flip back: dlc_not_owned tag rows = %d, want 0", n)
+	}
+	if _, ok := discoveryCardByKey(t, repo, profile.ID, "1217061:1"); ok {
+		t.Fatalf("flip back: owned DLC set is still in Discovery")
 	}
 }
 

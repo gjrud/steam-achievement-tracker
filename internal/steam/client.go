@@ -556,8 +556,8 @@ func (c *Client) GetUserAchievements(ctx context.Context, steamID64 string, appI
 				UnlockTime  flexibleInt  `json:"unlock_time"`
 			} `json:"achievements"`
 			Groups []struct {
-				GroupID      int64         `json:"groupid"`
-				IsAchievable *flexibleBool `json:"is_achievable"`
+				GroupID      int64             `json:"groupid"`
+				IsAchievable notAchievableFlag `json:"is_achievable"`
 			} `json:"groups"`
 		} `json:"response"`
 	}
@@ -583,7 +583,7 @@ func (c *Client) GetUserAchievements(ctx context.Context, steamID64 string, appI
 	}
 	for _, g := range payload.Response.Groups {
 		result.Groups[g.GroupID] = true
-		if g.IsAchievable != nil && !bool(*g.IsAchievable) {
+		if bool(g.IsAchievable) {
 			result.NotAchievable[g.GroupID] = true
 		}
 	}
@@ -1103,6 +1103,23 @@ func (b *flexibleBool) UnmarshalJSON(data []byte) error {
 		}
 		*b = value != 0
 	}
+	return nil
+}
+
+// notAchievableFlag is true only when is_achievable is a clear false: false in any letter case, or a numeric zero,
+// bare or quoted. The flag only feeds the unowned-DLC guess, so it never fails the decode: a missing, null, empty or
+// unrecognised value stays false and leaves the group marked as achievable. A game's sync must not fail on an odd
+// value in this field.
+type notAchievableFlag bool
+
+func (n *notAchievableFlag) UnmarshalJSON(data []byte) error {
+	text := strings.ToLower(strings.Trim(strings.TrimSpace(string(data)), `"`))
+	if text == "false" {
+		*n = true
+		return nil
+	}
+	value, err := strconv.ParseFloat(text, 64)
+	*n = err == nil && value == 0
 	return nil
 }
 
