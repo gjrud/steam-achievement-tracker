@@ -25,7 +25,7 @@ func TestSetSyncUpdateCompletedBoundary(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			entry := setEntry{GroupID: 1, stats: achievementStats{total: tc.total, unlocked: tc.unlocked}}
-			if got := setSyncUpdate(entry, repository.ProfileGameState{}).IsCompleted; got != tc.want {
+			if got := setSyncUpdate(entry, repository.ProfileGameState{}, false).IsCompleted; got != tc.want {
 				t.Fatalf("IsCompleted = %v for %d/%d, want %v", got, tc.unlocked, tc.total, tc.want)
 			}
 		})

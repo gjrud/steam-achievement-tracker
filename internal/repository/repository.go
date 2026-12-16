@@ -131,6 +131,10 @@ type ProfileGameState struct {
 	ManualWasCompleted   bool
 	MissingDLC           bool
 	Disabled             bool
+	// HasHistory is true when a game_snapshots row exists for the entry, i.e. the set was seen before for this
+	// profile even though it has no profile_games row now. Filled only when the entry has no profile_games row
+	// (profileGameHistory); an existing row leaves it false.
+	HasHistory bool
 }
 
 // GameSyncUpdate is one game sync. Sets holds every eligible entry (achievement set) of the game for the profile.
