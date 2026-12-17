@@ -20,7 +20,7 @@
   const tabs = [
     {view: 'suggestions', label: 'Not completed'},
     {view: 'completed', label: 'Completed'},
-    {view: 'discovery', label: 'Discovery'},
+    {view: 'discovery', label: 'DLC Discovery'},
     {view: 'warnings', label: 'Sync errors'},
     {view: 'disabled', label: 'Disabled'}
   ]

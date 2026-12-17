@@ -26,7 +26,7 @@ describe('TitleBar DOM and ARIA', () => {
 
     const nav = screen.getByRole('navigation', {name: 'Dashboard views'})
     const tabs = [...nav.querySelectorAll('button')].map((button) => button.textContent)
-    expect(tabs).toEqual(['Not completed', 'Completed', 'Discovery', 'Sync errors', 'Disabled'])
+    expect(tabs).toEqual(['Not completed', 'Completed', 'DLC Discovery', 'Sync errors', 'Disabled'])
     expect(screen.getByRole('button', {name: 'Settings'})).toBeInTheDocument()
     // Folder tabs are not an ARIA tablist (D12).
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
@@ -90,7 +90,7 @@ describe('TitleBar Enter', () => {
     const {onActiveViewChange} = renderBar()
     const user = userEvent.setup()
 
-    screen.getByRole('button', {name: 'Discovery'}).focus()
+    screen.getByRole('button', {name: 'DLC Discovery'}).focus()
     await user.keyboard('{Enter}')
     expect(onActiveViewChange).toHaveBeenLastCalledWith('discovery')
 
@@ -107,15 +107,15 @@ describe('TitleBar Enter', () => {
 describe('TitleBar clicks and bar press', () => {
   test('the Discovery tab reports its view and carries aria-current when active, with no count in its label', async () => {
     const {onActiveViewChange, rerender} = renderBar({activeView: 'completed'})
-    const discovery = screen.getByRole('button', {name: 'Discovery'})
+    const discovery = screen.getByRole('button', {name: 'DLC Discovery'})
     expect(discovery).not.toHaveAttribute('aria-current')
 
     await userEvent.setup().click(discovery)
     expect(onActiveViewChange).toHaveBeenCalledWith('discovery')
 
     rerender({dashboard: true, activeView: 'discovery', onActiveViewChange, onBarPress: vi.fn()})
-    expect(screen.getByRole('button', {name: 'Discovery'})).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByRole('button', {name: 'Discovery'}).textContent).toBe('Discovery')
+    expect(screen.getByRole('button', {name: 'DLC Discovery'})).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', {name: 'DLC Discovery'}).textContent).toBe('DLC Discovery')
   })
 
   test('a tab click reports its view, and the mousedown that comes first does not cancel the click', async () => {

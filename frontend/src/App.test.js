@@ -1353,7 +1353,7 @@ describe('App not interested flag', () => {
     const user = userEvent.setup()
 
     render(App)
-    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+    await user.click(await screen.findByRole('button', {name: 'DLC Discovery'}))
     await fireEvent.contextMenu(packCardEl())
 
     await screen.findByRole('menu')
@@ -1384,7 +1384,7 @@ describe('App not interested flag', () => {
     const user = userEvent.setup()
 
     render(App)
-    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+    await user.click(await screen.findByRole('button', {name: 'DLC Discovery'}))
 
     const panel = await screen.findByLabelText('Filter discovery games by tag')
     expect(chipLabels(panel)).toEqual(['All', 'Not interested'])
@@ -1420,7 +1420,7 @@ describe('App not interested flag', () => {
     const user = userEvent.setup()
 
     render(App)
-    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+    await user.click(await screen.findByRole('button', {name: 'DLC Discovery'}))
 
     const panel = await screen.findByLabelText('Filter discovery games by tag')
     await user.click(within(panel).getByRole('button', {name: /^Not interested\s+1$/}))
@@ -1443,7 +1443,7 @@ describe('App not interested flag', () => {
     const user = userEvent.setup()
 
     render(App)
-    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+    await user.click(await screen.findByRole('button', {name: 'DLC Discovery'}))
 
     const panel = await screen.findByLabelText('Filter discovery games by tag')
     expect(chipLabels(panel)).toEqual(['All'])
@@ -1456,7 +1456,7 @@ describe('App not interested flag', () => {
     const user = userEvent.setup()
 
     render(App)
-    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+    await user.click(await screen.findByRole('button', {name: 'DLC Discovery'}))
 
     const panel = await screen.findByLabelText('Filter discovery games by tag')
     expect(chipLabels(panel)).toEqual(['All'])
@@ -1472,7 +1472,7 @@ describe('App not interested flag', () => {
     const user = userEvent.setup()
 
     render(App)
-    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+    await user.click(await screen.findByRole('button', {name: 'DLC Discovery'}))
     await fireEvent.contextMenu(packCardEl())
     await user.click(await screen.findByRole('button', {name: 'Mark as not interested'}))
 
@@ -2090,13 +2090,13 @@ describe('App Discovery view', () => {
     render(App)
 
     const tabs = [...(await screen.findByRole('navigation', {name: 'Dashboard views'})).querySelectorAll('button')].map((button) => button.textContent)
-    expect(tabs).toEqual(['Not completed', 'Completed', 'Discovery', 'Sync errors', 'Disabled'])
+    expect(tabs).toEqual(['Not completed', 'Completed', 'DLC Discovery', 'Sync errors', 'Disabled'])
 
-    await user.click(screen.getByRole('button', {name: 'Discovery'}))
+    await user.click(screen.getByRole('button', {name: 'DLC Discovery'}))
 
     expect(await screen.findByRole('heading', {name: 'PowerWash Simulator 2 – Pack'})).toBeInTheDocument()
-    expect(screen.getByRole('button', {name: 'Discovery'})).toHaveAttribute('aria-current', 'page')
-    expect(screen.queryByRole('heading', {name: 'Discovery'})).not.toBeInTheDocument()
+    expect(screen.getByRole('button', {name: 'DLC Discovery'})).toHaveAttribute('aria-current', 'page')
+    expect(screen.queryByRole('heading', {name: 'DLC Discovery'})).not.toBeInTheDocument()
     expect(screen.queryByText(/ranked by completed sets/)).not.toBeInTheDocument()
     expect(screen.queryByText('2 results')).not.toBeInTheDocument()
     const headings = screen.getAllByRole('heading', {level: 3}).map((heading) => heading.textContent)
@@ -2129,7 +2129,7 @@ describe('App Discovery view', () => {
     const user = userEvent.setup()
 
     render(App)
-    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+    await user.click(await screen.findByRole('button', {name: 'DLC Discovery'}))
     const search = screen.getByPlaceholderText('Search games in this view')
 
     await user.type(search, 'sand')
@@ -2157,7 +2157,7 @@ describe('App Discovery view', () => {
     const user = userEvent.setup()
 
     render(App)
-    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+    await user.click(await screen.findByRole('button', {name: 'DLC Discovery'}))
 
     expect(screen.getByText('No unowned DLC with achievements found.')).toBeInTheDocument()
   })
@@ -2167,7 +2167,7 @@ describe('App Discovery view', () => {
     const user = userEvent.setup()
 
     render(App)
-    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+    await user.click(await screen.findByRole('button', {name: 'DLC Discovery'}))
 
     const card = screen.getByRole('heading', {name: 'PowerWash Simulator 2 – Pack'}).closest('article')
     await fireEvent.contextMenu(card)
@@ -2181,7 +2181,7 @@ describe('App Discovery view', () => {
     const user = userEvent.setup()
 
     render(App)
-    await user.click(await screen.findByRole('button', {name: 'Discovery'}))
+    await user.click(await screen.findByRole('button', {name: 'DLC Discovery'}))
     document.activeElement.blur()
     await user.keyboard('desert')
 

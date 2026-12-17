@@ -17,7 +17,7 @@ I built this app for personal use, entirely through vibecoding. I have entry-lev
 
 - Connect a profile from a SteamID64, a profile URL, or a vanity name. The profile is checked before it is saved.
 - Sync your library, playtime, achievements, and cover images from Steam, automatically or on demand.
-- A dashboard with counters and the latest sync status, and views for games that are not completed, completed, DLC you do not own (Discovery), failed to sync, or disabled.
+- A dashboard with counters and the latest sync status, and views for games that are not completed, completed, DLC you do not own (DLC Discovery), failed to sync, or disabled.
 - Games ranked by how close they are to completion. Each achievement set (base game, named sets, DLC) is its own card.
 - Per-game actions: disable or re-enable, mark as previously completed, flag missing achievements as DLC-related, mark as not interested.
 - Your Steam Web API key is stored only in the system keyring. Everything else stays on your computer, in a local SQLite database, a cover cache, and log files.
@@ -68,11 +68,11 @@ The dashboard shows the profile card, with the latest sync status and **Sync now
 
 ### Achievement sets
 
-A game with DLC or several sets (such as Team Fortress 2's class sets) gets one card per set. Each set is completed and disabled on its own, and a set shares its game's playtime. A DLC set you do not own is not added to your lists, so it is not counted or shown in **Not completed** or **Completed**; it is shown in **Discovery** instead. A DLC set already in your list stays even if you no longer own it (for example one added by an earlier version). It is then shown in **Discovery**, and on its **Sync errors** card (when it has a sync warning) it is tagged **Not owned**. Its achievements are left out of the counters. Sets without achievements are not shown. A set that appears in a game you already synced is tagged **New achievements added** if the game's base set (its main achievements, not a DLC or other set) is complete when the set appears, or was complete at your previous sync (Steam can add achievements to the base set and a new set in one update). The tag stays until the set is complete. Otherwise the set is added without the tag, and it is not tagged later for being new. A game with no base set (Steam lists no main achievements for it) gets no tag for its new sets. An unowned DLC set does not get that tag, and it is not counted as newly incomplete, while you do not own the DLC; its flag is kept, so the tag and the count come back once you own it again.
+A game with DLC or several sets (such as Team Fortress 2's class sets) gets one card per set. Each set is completed and disabled on its own, and a set shares its game's playtime. A DLC set you do not own is not added to your lists, so it is not counted or shown in **Not completed** or **Completed**; it is shown in **DLC Discovery** instead. A DLC set already in your list stays even if you no longer own it (for example one added by an earlier version). It is then shown in **DLC Discovery**, and on its **Sync errors** card (when it has a sync warning) it is tagged **Not owned**. Its achievements are left out of the counters. Sets without achievements are not shown. A set that appears in a game you already synced is tagged **New achievements added** if the game's base set (its main achievements, not a DLC or other set) is complete when the set appears, or was complete at your previous sync (Steam can add achievements to the base set and a new set in one update). The tag stays until the set is complete. Otherwise the set is added without the tag, and it is not tagged later for being new. A game with no base set (Steam lists no main achievements for it) gets no tag for its new sets. An unowned DLC set does not get that tag, and it is not counted as newly incomplete, while you do not own the DLC; its flag is kept, so the tag and the count come back once you own it again.
 
 ### Not completed
 
-Games ranked by how close they are to being finished, with title search and tag filters. Cards show progress, playtime, tags and cover art. The order uses a suggestion score from your completion percentage and, when Steam provides it, the average unlock rate of the achievements you are missing. Among the normal candidates, games flagged **New achievements added** come first; then come games flagged **Achievements in DLC**, then games flagged **Not interested**, then games with no achievements. Unowned DLC sets are not in this view; see **Discovery**.
+Games ranked by how close they are to being finished, with title search and tag filters. Cards show progress, playtime, tags and cover art. The order uses a suggestion score from your completion percentage and, when Steam provides it, the average unlock rate of the achievements you are missing. Among the normal candidates, games flagged **New achievements added** come first; then come games flagged **Achievements in DLC**, then games flagged **Not interested**, then games with no achievements. Unowned DLC sets are not in this view; see **DLC Discovery**.
 
 ![Not completed view](assets/screenshots/not-completed.webp)
 
@@ -84,14 +84,14 @@ Games ranked by how close they are to being finished, with title search and tag 
 | **Untouched** | The game has no recorded playtime. |
 | **Unvetted** | Steam has not vetted the app yet. Cleared by the next sync after Steam vets it. |
 | **No achievements** | Steam reports no achievements for the game. |
-| **Set** / **DLC** | The card is a non-base set or a DLC set. Every **Discovery** card shows **Set** and **DLC**. |
-| **Not owned** | A DLC set you do not own. Every **Discovery** card shows it. It also appears on **Sync errors** cards for a DLC set still in your list (when the set has a sync warning). |
+| **Set** / **DLC** | The card is a non-base set or a DLC set. Every **DLC Discovery** card shows **Set** and **DLC**. |
+| **Not owned** | A DLC set you do not own. Every **DLC Discovery** card shows it. It also appears on **Sync errors** cards for a DLC set still in your list (when the set has a sync warning). |
 | **Achievements in DLC** | You flagged the remaining achievements as DLC-related. |
 | **Not interested** | You flagged the set as not interesting (see [Flags](#flags)). It is not shown on a completed set. |
 | **Missing cover art** | No cover is cached. |
 | **Sync error** | The latest refresh of this game failed. |
 
-### Discovery
+### DLC Discovery
 
 DLC achievement sets you do not own, for games in your library. The tab is always shown and has no count on the tab itself. Like **Not completed** and **Completed**, the view is a bare grid of cards with no section header and no results count. Search matches the set title, the raw set name or the base game name. The tag filter panel is always shown here, with an **All** chip that counts every card in the view (0 when the list is empty). It adds a **Not interested** chip only while a card in the view is flagged. Cards show the cover, the set title, the **Set**, **DLC** and **Not owned** tags (and **Not interested** on a flagged card), a progress bar that stays empty with `0 / N` achievements (you own none of the set), playtime, and a muted `Missing avg unlock: X%` line with the set's average global unlock rate. That line is left out when Steam gives no rate. The base game name is not a separate line, since the set title already includes it. Cards do not open a store page and have no link. Their right-click menu has one item, **Mark as not interested** (or **Clear not interested flag**).
 
@@ -125,7 +125,7 @@ Games you disabled and games the profile no longer owns. Right-click a card, or 
 
 The same right-click menu has two flags. **Mark as previously completed** is for a game that was complete before Steam added achievements; it adds the **New achievements added** tag while the game is incomplete. **Flag missing achievements in DLC** is for remaining achievements that belong to DLC or to content you do not plan to count; it adds the **Achievements in DLC** tag. Flags are local bookkeeping stored per profile and can be cleared from the same menu.
 
-**Mark as not interested** is for a set you do not want at the top of its list. It is on the menu in **Not completed** and **Discovery**; the set then sorts after the others there and shows the **Not interested** tag. The flag is kept when the set is completed, but the tag is not shown on **Completed**. Clear it with **Clear not interested flag** from the same menu.
+**Mark as not interested** is for a set you do not want at the top of its list. It is on the menu in **Not completed** and **DLC Discovery**; the set then sorts after the others there and shows the **Not interested** tag. The flag is kept when the set is completed, but the tag is not shown on **Completed**. Clear it with **Clear not interested flag** from the same menu.
 
 ![Manually flag games](assets/screenshots/flag-games.webp)
 
