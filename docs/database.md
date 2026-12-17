@@ -222,7 +222,7 @@ One row per profile entry: `(profile, app, groupid)`. This is the dashboard card
 | `suggestion_score` | real | yes | | | |
 | `is_completed` | integer | no | | `0` | |
 | `was_completed` | integer | no | | `0` | Set by sync, or recomputed by `MarkGamePreviouslyCompleted`. |
-| `newly_incomplete` | integer | no | | `0` | Not complete, and either previously completed with new achievements added, or a new set of a game scanned before (see [syncer.md](syncer.md)). |
+| `newly_incomplete` | integer | no | | `0` | Not complete, and either previously completed with new achievements added, or a new set of a game scanned before whose base set was complete when the set was added or at the previous sync (see [syncer.md](syncer.md)). |
 | `sync_warning` | integer | no | | `0` | Latest sync for this entry failed. |
 | `dlc_not_owned` | integer | no | | `0` | DLC-bound set whose DLC the profile does not own. |
 | `last_error` | text | yes | | | |

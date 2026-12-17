@@ -68,7 +68,7 @@ The dashboard shows the profile card, with the latest sync status and **Sync now
 
 ### Achievement sets
 
-A game with DLC or several sets (such as Team Fortress 2's class sets) gets one card per set. Each set is completed and disabled on its own, and a set shares its game's playtime. A DLC set you do not own is not added to your lists, so it is not counted or shown in **Not completed** or **Completed**; it is shown in **Discovery** instead. A DLC set already in your list stays even if you no longer own it (for example one added by an earlier version). It is then shown in **Discovery**, and on its **Sync errors** card (when it has a sync warning) it is tagged **Not owned**. Its achievements are left out of the counters. Sets without achievements are not shown. A set that appears in a game you already synced is tagged **New achievements added** while it is not complete. An unowned DLC set does not get that tag, and it is not counted as newly incomplete, while you do not own the DLC; its flag is kept, so the tag and the count come back once you own it again.
+A game with DLC or several sets (such as Team Fortress 2's class sets) gets one card per set. Each set is completed and disabled on its own, and a set shares its game's playtime. A DLC set you do not own is not added to your lists, so it is not counted or shown in **Not completed** or **Completed**; it is shown in **Discovery** instead. A DLC set already in your list stays even if you no longer own it (for example one added by an earlier version). It is then shown in **Discovery**, and on its **Sync errors** card (when it has a sync warning) it is tagged **Not owned**. Its achievements are left out of the counters. Sets without achievements are not shown. A set that appears in a game you already synced is tagged **New achievements added** if the game's base set (its main achievements, not a DLC or other set) is complete when the set appears, or was complete at your previous sync (Steam can add achievements to the base set and a new set in one update). The tag stays until the set is complete. Otherwise the set is added without the tag, and it is not tagged later for being new. A game with no base set (Steam lists no main achievements for it) gets no tag for its new sets. An unowned DLC set does not get that tag, and it is not counted as newly incomplete, while you do not own the DLC; its flag is kept, so the tag and the count come back once you own it again.
 
 ### Not completed
 
@@ -78,7 +78,7 @@ Games ranked by how close they are to being finished, with title search and tag 
 
 | Tag | Meaning |
 | --- | --- |
-| **New achievements added** | The game was complete before and Steam has added locked achievements since, or a new set appeared in a game you already synced and is not complete. Not shown on an unowned DLC set (see [Achievement sets](#achievement-sets)). |
+| **New achievements added** | The game was complete before and Steam has added locked achievements since, or a new set appeared in a game you already synced whose base set was complete when the set appeared or at the previous sync, and the new set is not complete. Not shown on an unowned DLC set (see [Achievement sets](#achievement-sets)). |
 | **Almost there** | The game has playtime and a suggestion score of 40 or higher. |
 | **In progress** | The game has playtime and a score below 40. |
 | **Untouched** | The game has no recorded playtime. |

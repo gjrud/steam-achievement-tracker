@@ -372,8 +372,276 @@ func TestNewlyIncompleteNewSetRule(t *testing.T) {
 	}
 }
 
+// A new set of a scanned game is added while the base set is incomplete, but without the flag or the tag. It still gets
+// its entry, achievements, snapshot and counted totals.
+func TestFullSyncNewSetWithIncompleteBaseIsNotFlagged(t *testing.T) {
+	paths := testPaths(t)
+	repo := openTestRepository(t, paths)
+	profile := testProfile(t, repo)
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 940, Name: "Locked Base", PlaytimeForever: 10}})
+	setGameResponse(fake, 940, []groupFixture{{id: 0}}, []achFixture{{name: "BASE", key: 1, group: 0}}, []int64{})
+	runFullSyncOK(t, repo, fake, profile)
+
+	setGameResponse(fake, 940,
+		[]groupFixture{{id: 0}, {id: 1, name: "Late Set"}},
+		[]achFixture{{name: "BASE", key: 1, group: 0}, {name: "LATE_1", key: 2, group: 1}, {name: "LATE_2", key: 3, group: 1}},
+		[]int64{2})
+	runFullSyncOK(t, repo, fake, profile)
+
+	set := requireProfileGame(t, repo, profile.ID, 940, 1)
+	if !set.Exists || set.IsCompleted || set.NewlyIncomplete {
+		t.Fatalf("new set state = %#v, want stored, incomplete and not newly incomplete", set)
+	}
+	card := setCard(t, repo, profile.ID, 940, 1)
+	if card.TotalAchievements != 2 || card.UnlockedAchievements != 1 || hasTag(card.Tags, "new_achievements_added") {
+		t.Fatalf("new set card = %#v, want 1/2 without new_achievements_added", card)
+	}
+	if n := faultInt(t, paths, `select count(*) from profile_achievements where profile_id=? and appid=940 and apiname in ('LATE_1','LATE_2')`, profile.ID); n != 2 {
+		t.Fatalf("achievement rows for the new set = %d, want 2", n)
+	}
+	if n := faultInt(t, paths, `select count(*) from game_snapshots where profile_id=? and appid=940 and groupid=1`, profile.ID); n != 1 {
+		t.Fatalf("snapshot rows for the new set = %d, want 1", n)
+	}
+	if base := requireProfileGame(t, repo, profile.ID, 940, 0); base.NewlyIncomplete || base.IsCompleted {
+		t.Fatalf("base state = %#v, want incomplete and not flagged", base)
+	}
+	requireSummaryCounts(t, repo, profile.ID, summaryCounts{owned: 1, achievements: 3, unlocked: 1})
+}
+
+// A game whose base set has no group-0 entry (here archived) is not flagged, even though the base set was complete at
+// the last sync and its stored row still reads complete when the sync starts: no base entry in this sync keeps the gate closed.
+func TestFullSyncNewSetWithoutBaseEntryIsNotFlagged(t *testing.T) {
+	repo := testRepository(t)
+	profile := testProfile(t, repo)
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 941, Name: "No Base Entry", PlaytimeForever: 10}})
+	setGameResponse(fake, 941, []groupFixture{{id: 0}}, []achFixture{{name: "BASE", key: 1, group: 0}}, []int64{1})
+	runFullSyncOK(t, repo, fake, profile)
+
+	setGameResponse(fake, 941,
+		[]groupFixture{{id: 0, archived: true}, {id: 1, name: "Late Set"}},
+		[]achFixture{{name: "BASE", key: 1, group: 0}, {name: "LATE_1", key: 2, group: 1}, {name: "LATE_2", key: 3, group: 1}},
+		[]int64{2})
+	runFullSyncOK(t, repo, fake, profile)
+
+	if base := requireProfileGame(t, repo, profile.ID, 941, 0); base.Exists {
+		t.Fatalf("base state = %#v, want no entry (archived)", base)
+	}
+	set := requireProfileGame(t, repo, profile.ID, 941, 1)
+	if !set.Exists || set.NewlyIncomplete {
+		t.Fatalf("new set state = %#v, want stored and not newly incomplete", set)
+	}
+	requireNoNewAchievementsFlag(t, repo, profile.ID, 941)
+}
+
+// Steam adds an achievement to the base set and a new set in one update. The base set was complete at the last sync,
+// so it is flagged now, and the new set is flagged too: the gate accepts a base set that was complete at the last sync.
+func TestFullSyncNewSetFlaggedWhenBaseLosesCompletionInSameUpdate(t *testing.T) {
+	repo := testRepository(t)
+	profile := testProfile(t, repo)
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 950, Name: "Base Grows", PlaytimeForever: 10}})
+	setGameResponse(fake, 950, []groupFixture{{id: 0}}, []achFixture{{name: "BASE", key: 1, group: 0}}, []int64{1})
+	runFullSyncOK(t, repo, fake, profile)
+	if base := requireProfileGame(t, repo, profile.ID, 950, 0); !base.IsCompleted {
+		t.Fatalf("base state after first sync = %#v, want completed", base)
+	}
+
+	setGameResponse(fake, 950,
+		[]groupFixture{{id: 0}, {id: 1, name: "Season Pass"}},
+		[]achFixture{{name: "BASE", key: 1, group: 0}, {name: "BASE_2", key: 2, group: 0}, {name: "SEASON_1", key: 3, group: 1}, {name: "SEASON_2", key: 4, group: 1}},
+		[]int64{1, 3})
+	runFullSyncOK(t, repo, fake, profile)
+
+	if base := requireProfileGame(t, repo, profile.ID, 950, 0); base.IsCompleted || !base.NewlyIncomplete {
+		t.Fatalf("base state = %#v, want incomplete and newly incomplete", base)
+	}
+	if card := setCard(t, repo, profile.ID, 950, 0); !hasTag(card.Tags, "new_achievements_added") {
+		t.Fatalf("base tags = %v, want new_achievements_added", card.Tags)
+	}
+	set := requireProfileGame(t, repo, profile.ID, 950, 1)
+	if !set.Exists || set.IsCompleted || !set.NewlyIncomplete {
+		t.Fatalf("new set state = %#v, want stored, incomplete and newly incomplete", set)
+	}
+	if card := setCard(t, repo, profile.ID, 950, 1); card.TotalAchievements != 2 || card.UnlockedAchievements != 1 || !hasTag(card.Tags, "new_achievements_added") {
+		t.Fatalf("new set card = %#v, want 1/2 with new_achievements_added", card)
+	}
+}
+
+// The base set is only manually marked previously completed; it was not complete at the last sync and is incomplete
+// now. A new set added now is not flagged: the manual mark does not open the gate, only completion does.
+func TestFullSyncNewSetWithManuallyCompletedBaseIsNotFlagged(t *testing.T) {
+	repo := testRepository(t)
+	profile := testProfile(t, repo)
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 952, Name: "Manual Base", PlaytimeForever: 10}})
+	setGameResponse(fake, 952, []groupFixture{{id: 0}}, []achFixture{{name: "BASE", key: 1, group: 0}}, []int64{})
+	runFullSyncOK(t, repo, fake, profile)
+	if err := repo.MarkGamePreviouslyCompleted(profile.ID, 952, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	setGameResponse(fake, 952,
+		[]groupFixture{{id: 0}, {id: 1, name: "Late Set"}},
+		[]achFixture{{name: "BASE", key: 1, group: 0}, {name: "LATE_1", key: 2, group: 1}, {name: "LATE_2", key: 3, group: 1}},
+		[]int64{2})
+	runFullSyncOK(t, repo, fake, profile)
+
+	if base := requireProfileGame(t, repo, profile.ID, 952, 0); !base.ManualWasCompleted || base.IsCompleted {
+		t.Fatalf("base state = %#v, want manually marked and incomplete", base)
+	}
+	set := requireProfileGame(t, repo, profile.ID, 952, 1)
+	if !set.Exists || set.NewlyIncomplete {
+		t.Fatalf("new set state = %#v, want stored and not newly incomplete", set)
+	}
+	if card := setCard(t, repo, profile.ID, 952, 1); hasTag(card.Tags, "new_achievements_added") {
+		t.Fatalf("new set tags = %v, want no new_achievements_added", card.Tags)
+	}
+}
+
+// The gate is judged when the set is added. An unowned DLC set is still skipped while the base set is incomplete; once
+// the DLC is owned it is stored without the flag, because the base set is incomplete at that sync.
+func TestFullSyncOwnedLaterDLCSetWithIncompleteBaseIsNotFlagged(t *testing.T) {
+	paths := testPaths(t)
+	repo := openTestRepository(t, paths)
+	profile := testProfile(t, repo)
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 942, Name: "Locked Base DLC", PlaytimeForever: 10}})
+	setGameResponse(fake, 942, []groupFixture{{id: 0}}, []achFixture{{name: "BASE", key: 1, group: 0}}, []int64{})
+	runFullSyncOK(t, repo, fake, profile)
+
+	fake.gameBody[942] = gameJSON(
+		[]groupFixture{{id: 0}, {id: 1, name: "Season Pass", dlc: 9421}},
+		[]achFixture{{name: "BASE", key: 1, group: 0}, {name: "DLC_1", key: 2, group: 1}, {name: "DLC_2", key: 3, group: 1}},
+	)
+	fake.userBody[942] = userJSON([]int64{}, []int64{0})
+	runFullSyncOK(t, repo, fake, profile)
+	if state := requireProfileGame(t, repo, profile.ID, 942, 1); state.Exists {
+		t.Fatalf("unowned DLC set state = %#v, want no entry", state)
+	}
+	if n := faultInt(t, paths, `select count(*) from profile_unowned_dlc_sets where profile_id=? and appid=942 and groupid=1`, profile.ID); n != 1 {
+		t.Fatalf("listed unowned DLC rows = %d, want 1", n)
+	}
+
+	fake.userBody[942] = userJSON([]int64{}, []int64{0, 1})
+	runFullSyncOK(t, repo, fake, profile)
+	set := requireProfileGame(t, repo, profile.ID, 942, 1)
+	if !set.Exists || set.NewlyIncomplete || set.IsCompleted {
+		t.Fatalf("DLC set after purchase = %#v, want stored, incomplete and not newly incomplete", set)
+	}
+	if card := setCard(t, repo, profile.ID, 942, 1); hasTag(card.Tags, "new_achievements_added") {
+		t.Fatalf("DLC set tags after purchase = %v, want no new_achievements_added", card.Tags)
+	}
+	if n := faultInt(t, paths, `select count(*) from profile_unowned_dlc_sets where profile_id=? and appid=942`, profile.ID); n != 0 {
+		t.Fatalf("unowned rows after purchase = %d, want 0", n)
+	}
+}
+
+// baseEntry looks only at the group-0 entry: a complete DLC set does not stand in for the base set, and a base set
+// with no countable achievement or no entry is not complete (the gate in saveEntries uses baseEntry and completed).
+func TestBaseEntry(t *testing.T) {
+	complete := achievementStats{total: 2, unlocked: 2}
+	incomplete := achievementStats{total: 2, unlocked: 1}
+	cases := []struct {
+		name         string
+		entries      []setEntry
+		wantPresent  bool
+		wantComplete bool
+	}{
+		{name: "no entries"},
+		{name: "base complete", entries: []setEntry{{GroupID: 0, stats: complete}}, wantPresent: true, wantComplete: true},
+		{name: "base incomplete", entries: []setEntry{{GroupID: 0, stats: incomplete}}, wantPresent: true},
+		{name: "base without countable achievements", entries: []setEntry{{GroupID: 0, stats: achievementStats{}}}, wantPresent: true},
+		{name: "only a DLC set, complete", entries: []setEntry{{GroupID: 1, stats: complete}}},
+		{name: "DLC complete, base incomplete", entries: []setEntry{{GroupID: 1, stats: complete}, {GroupID: 0, stats: incomplete}}, wantPresent: true},
+		{name: "base complete after a DLC set", entries: []setEntry{{GroupID: 1, stats: incomplete}, {GroupID: 0, stats: complete}}, wantPresent: true, wantComplete: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			base, present := baseEntry(tc.entries)
+			if present != tc.wantPresent {
+				t.Fatalf("baseEntry present = %v, want %v", present, tc.wantPresent)
+			}
+			if done := present && base.stats.completed(); done != tc.wantComplete {
+				t.Fatalf("base complete = %v, want %v", done, tc.wantComplete)
+			}
+		})
+	}
+}
+
+// Base set incomplete at the last sync and still incomplete now, though it was completed earlier: a new set added now is
+// not flagged. The gate reads the stored base row (is_completed at the last sync), not was_completed, and no manual mark
+// is set. The base keeps its new-achievements flag from the sync that added its locked achievement.
+func TestFullSyncNewSetNotFlaggedWhenBaseIncompleteAtLastSync(t *testing.T) {
+	repo := testRepository(t)
+	profile := testProfile(t, repo)
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 953, Name: "Lost Completion", PlaytimeForever: 10}})
+	setGameResponse(fake, 953, []groupFixture{{id: 0}}, []achFixture{{name: "BASE", key: 1, group: 0}}, []int64{1})
+	runFullSyncOK(t, repo, fake, profile)
+	if base := requireProfileGame(t, repo, profile.ID, 953, 0); !base.IsCompleted || !base.WasCompleted {
+		t.Fatalf("base state after first sync = %#v, want completed and was_completed", base)
+	}
+
+	setGameResponse(fake, 953,
+		[]groupFixture{{id: 0}},
+		[]achFixture{{name: "BASE", key: 1, group: 0}, {name: "BASE_2", key: 2, group: 0}},
+		[]int64{1})
+	runFullSyncOK(t, repo, fake, profile)
+	base := requireProfileGame(t, repo, profile.ID, 953, 0)
+	if base.IsCompleted || !base.WasCompleted || base.ManualWasCompleted || !base.NewlyIncomplete {
+		t.Fatalf("base state after locked achievement = %#v, want incomplete, was_completed, no manual mark, newly incomplete", base)
+	}
+
+	setGameResponse(fake, 953,
+		[]groupFixture{{id: 0}, {id: 1, name: "Late Set"}},
+		[]achFixture{{name: "BASE", key: 1, group: 0}, {name: "BASE_2", key: 2, group: 0}, {name: "LATE_1", key: 3, group: 1}, {name: "LATE_2", key: 4, group: 1}},
+		[]int64{1})
+	runFullSyncOK(t, repo, fake, profile)
+
+	set := requireProfileGame(t, repo, profile.ID, 953, 1)
+	if !set.Exists || set.IsCompleted || set.NewlyIncomplete {
+		t.Fatalf("new set state = %#v, want stored, incomplete and not newly incomplete", set)
+	}
+	if card := setCard(t, repo, profile.ID, 953, 1); card.TotalAchievements != 2 || hasTag(card.Tags, "new_achievements_added") {
+		t.Fatalf("new set card = %#v, want 2 achievements without new_achievements_added", card)
+	}
+	if base := requireProfileGame(t, repo, profile.ID, 953, 0); base.IsCompleted || !base.NewlyIncomplete {
+		t.Fatalf("base state after new set = %#v, want still incomplete and newly incomplete", base)
+	}
+	if card := setCard(t, repo, profile.ID, 953, 0); !hasTag(card.Tags, "new_achievements_added") {
+		t.Fatalf("base tags = %v, want new_achievements_added kept", card.Tags)
+	}
+}
+
+// Base set incomplete at the last sync and fully unlocked now, in the same sync that adds a new owned incomplete set: the
+// gate accepts the base set complete now, so the new set is flagged.
+func TestFullSyncNewSetFlaggedWhenBaseCompletesNow(t *testing.T) {
+	repo := testRepository(t)
+	profile := testProfile(t, repo)
+	fake := newFakeSteamServer(t, []steam.OwnedGame{{AppID: 954, Name: "Base Completes", PlaytimeForever: 10}})
+	setGameResponse(fake, 954, []groupFixture{{id: 0}}, []achFixture{{name: "BASE", key: 1, group: 0}, {name: "BASE_2", key: 2, group: 0}}, []int64{1})
+	runFullSyncOK(t, repo, fake, profile)
+	if base := requireProfileGame(t, repo, profile.ID, 954, 0); base.IsCompleted {
+		t.Fatalf("base state after first sync = %#v, want incomplete", base)
+	}
+
+	setGameResponse(fake, 954,
+		[]groupFixture{{id: 0}, {id: 1, name: "Late Set"}},
+		[]achFixture{{name: "BASE", key: 1, group: 0}, {name: "BASE_2", key: 2, group: 0}, {name: "LATE_1", key: 3, group: 1}, {name: "LATE_2", key: 4, group: 1}},
+		[]int64{1, 2, 3})
+	runFullSyncOK(t, repo, fake, profile)
+
+	if base := requireProfileGame(t, repo, profile.ID, 954, 0); !base.IsCompleted || base.NewlyIncomplete {
+		t.Fatalf("base state = %#v, want completed and not newly incomplete", base)
+	}
+	set := requireProfileGame(t, repo, profile.ID, 954, 1)
+	if !set.Exists || set.IsCompleted || !set.NewlyIncomplete {
+		t.Fatalf("new set state = %#v, want stored, incomplete and newly incomplete", set)
+	}
+	if card := setCard(t, repo, profile.ID, 954, 1); card.TotalAchievements != 2 || card.UnlockedAchievements != 1 || !hasTag(card.Tags, "new_achievements_added") {
+		t.Fatalf("new set card = %#v, want 1/2 with new_achievements_added", card)
+	}
+}
+
 // A new DLC set the profile does not own is not added: no profile_games row, game_sets row, achievements, tag or
-// cover request for its DLC id. Once the DLC is owned, the next sync adds it as a new set (flagged while incomplete).
+// cover request for its DLC id. Once the DLC is owned, the next sync adds it as a new set (flagged while incomplete
+// and the base set is complete).
 func TestFullSyncNewDLCSetNotOwnedIsSkipped(t *testing.T) {
 	paths := testPaths(t)
 	repo := openTestRepository(t, paths)
@@ -511,7 +779,8 @@ func TestFullSyncStoredUnownedDLCSetIsKept(t *testing.T) {
 }
 
 // Regression: an unowned DLC set of a game scanned before is listed (not stored), not tagged, and once the DLC is
-// owned it is stored and flagged newly_incomplete, as a new set of a scanned game, and its listing is removed.
+// owned it is stored and flagged newly_incomplete, as a new set of a scanned game whose base set is complete, and its
+// listing is removed.
 func TestFullSyncUnownedDLCSetOwnedLaterIsNewlyIncomplete(t *testing.T) {
 	paths := testPaths(t)
 	repo := openTestRepository(t, paths)

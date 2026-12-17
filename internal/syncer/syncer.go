@@ -474,6 +474,18 @@ func (s *Service) saveEntries(ctx context.Context, profile repository.Profile, g
 	if err != nil {
 		return err
 	}
+	// A new set is flagged only while the game's base set is complete: complete in this sync's entries, or complete at
+	// the previous sync when Steam added achievements to the base set in the same update. The stored base row is read
+	// only then, and only with a base entry in this sync (none means archived or absent: never complete).
+	base, hasBase := baseEntry(entries)
+	baseComplete := hasBase && base.stats.completed()
+	if known && hasBase && !baseComplete {
+		prevBase, err := s.Repo.ProfileGame(profile.ID, game.AppID, 0)
+		if err != nil {
+			return err
+		}
+		baseComplete = prevBase.IsCompleted
+	}
 	sets := make([]repository.SetSyncUpdate, 0, len(entries))
 	written := make([]setEntry, 0, len(entries))
 	var skipped []setEntry
@@ -492,9 +504,10 @@ func (s *Service) saveEntries(ctx context.Context, profile repository.Profile, g
 			skipped = append(skipped, entry)
 			continue
 		}
-		// A new set: the game was scanned before, and this set has neither a row nor a snapshot. HasHistory keeps a
-		// set that was pruned and comes back from being treated as new.
-		newSet := known && !prev.Exists && !prev.HasHistory
+		// A new set: the game was scanned before, this set has neither a row nor a snapshot (HasHistory keeps a set
+		// that was pruned and comes back from being treated as new), and the base set is complete (see baseComplete).
+		// A new set added while the base set is incomplete (or absent) is stored without the flag.
+		newSet := baseComplete && known && !prev.Exists && !prev.HasHistory
 		sets = append(sets, setSyncUpdate(entry, prev, newSet))
 		written = append(written, entry)
 	}
@@ -649,10 +662,10 @@ func buildSetEntry(appID int64, set steam.AchievementSet, achievements []steam.S
 
 // setSyncUpdate converts an entry into its repository update. Completion and the was/newly-incomplete flags
 // are evaluated against the entry's own previous state. newSet is set by saveEntries for a set that appeared in
-// a game already scanned (see newlyIncomplete).
+// a game already scanned while its base set is complete now or was at the last sync (see newlyIncomplete).
 func setSyncUpdate(entry setEntry, prev repository.ProfileGameState, newSet bool) repository.SetSyncUpdate {
 	stats := entry.stats
-	isCompleted := stats.total > 0 && stats.unlocked == stats.total
+	isCompleted := stats.completed()
 	score := stats.score
 	return repository.SetSyncUpdate{
 		GroupID: entry.GroupID, Name: entry.Name, DLCAppID: entry.DLCAppID, DLCNotOwned: entry.DLCNotOwned, Order: entry.Order,
@@ -670,6 +683,11 @@ type achievementStats struct {
 	completion float64
 	missingAvg *float64
 	score      float64
+}
+
+// completed reports whether every countable achievement is unlocked. A set with no countable achievement is not complete.
+func (s achievementStats) completed() bool {
+	return s.total > 0 && s.unlocked == s.total
 }
 
 // statsTally counts countable achievements and the missing-average input.
@@ -761,8 +779,20 @@ func wasEverCompletedNow(prev repository.ProfileGameState, isCompleted bool) boo
 	return wasEverCompleted(prev) || isCompleted
 }
 
+// baseEntry returns the game's base set (groupid 0) entry of these entries; ok is false without one (none eligible,
+// or archived).
+func baseEntry(entries []setEntry) (setEntry, bool) {
+	for _, entry := range entries {
+		if entry.GroupID == 0 {
+			return entry, true
+		}
+	}
+	return setEntry{}, false
+}
+
 // newlyIncomplete reports whether an entry carries the new-achievements flag after this sync. A set that is new
-// to a game already scanned is flagged while it is not completed; the flag then sticks like the others.
+// to a game already scanned is flagged while it is not completed; saveEntries passes newSet only while the base
+// set is complete now or was at the last sync. The flag then sticks like the others.
 func newlyIncomplete(prev repository.ProfileGameState, isCompleted bool, total int, newSet bool) bool {
 	if incompleteAfterManualFlag(prev, isCompleted) {
 		return true

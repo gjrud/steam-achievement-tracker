@@ -287,7 +287,7 @@ Tags are stored per entry in `profile_game_tags` and read into `GameCard.Tags`. 
 | `untouched` | stat | `playtime_forever <= 0`; not for DLC-not-owned | | `0 playtime` |
 | `almost_there` | stat | in progress and score `>= 40`; not for DLC-not-owned | score | completion, missing average, score text |
 | `in_progress` | stat | not completed, has achievements, has playtime, score `< 40`; not for DLC-not-owned | score | same text |
-| `new_achievements_added` | issue | not completed, `newly_incomplete = 1` and `dlc_not_owned = 0` (set by a completed game that grew, or a new set of a scanned game, see [syncer.md](syncer.md)) | | `new achievements added, not completed` |
+| `new_achievements_added` | issue | not completed, `newly_incomplete = 1` and `dlc_not_owned = 0` (set by a completed game that grew, or a new set of a scanned game whose base set was complete when the set was added or at the previous sync, see [syncer.md](syncer.md)) | | `new achievements added, not completed` |
 | `missing_achievements_in_dlc` | issue | not completed and `missing_achievements_in_dlc` flag | | `manual DLC-missing flag` |
 | `not_interested` | issue | not completed and `not_interested` flag (`profile_game_flags`). Not written for an entry with no `profile_games` row | | `manual not-interested flag` |
 | `dlc_not_owned` | issue | `dlc_not_owned = 1` | | `DLC for this set is not owned` |
