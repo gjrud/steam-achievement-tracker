@@ -179,7 +179,7 @@ func TestGenericSentenceMatchesSteam(t *testing.T) {
 // method without a row here fails TestBoundMethodsUserFacingErrors, so no new method can skip the conversion.
 var boundErrorMethods = []string{
 	"GetAppState", "SetLibrarySettings", "RetryAPIKey", "SaveAPIKey", "ValidateProfile", "SaveProfile", "SyncNow",
-	"ClearActiveUserData", "MarkGamePreviouslyCompleted", "ToggleGameMissingAchievementsInDLC", "DisableGame", "EnableGame",
+	"ClearActiveUserData", "MarkGamePreviouslyCompleted", "ToggleGameMissingAchievementsInDLC", "ToggleGameNotInterested", "DisableGame", "EnableGame",
 	"GetUpdateState", "CheckForUpdates", "InstallUpdate", "CancelUpdate", "RestartToUpdate", "SetUpdateChecksEnabled",
 }
 
@@ -265,6 +265,7 @@ func TestBoundMethodsUserFacingErrors(t *testing.T) {
 		"ClearActiveUserData":                {func() error { _, err := app.ClearActiveUserData(false, false); return err }, msgGeneric},
 		"MarkGamePreviouslyCompleted":        {func() error { _, err := app.MarkGamePreviouslyCompleted(10, 0); return err }, msgGeneric},
 		"ToggleGameMissingAchievementsInDLC": {func() error { _, err := app.ToggleGameMissingAchievementsInDLC(10, 0); return err }, msgGeneric},
+		"ToggleGameNotInterested":            {func() error { _, err := app.ToggleGameNotInterested(10, 0); return err }, msgGeneric},
 		"DisableGame":                        {func() error { _, err := app.DisableGame(10, 0); return err }, msgGeneric},
 		"EnableGame":                         {func() error { _, err := app.EnableGame(10, 0); return err }, msgGeneric},
 		// The test App has no updater, so every update binding but GetUpdateState gives the fixed sentence without

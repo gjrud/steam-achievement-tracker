@@ -704,6 +704,12 @@ describe('App sync events', () => {
       trigger: cardMenuAction('Flag missing achievements in DLC')
     },
     {
+      name: 'ToggleGameNotInterested',
+      initial: () => syncingState(1),
+      mocks: () => ({ToggleGameNotInterested: rejecting()}),
+      trigger: cardMenuAction('Mark as not interested')
+    },
+    {
       name: 'EnableGame from the Disabled view',
       initial: () => syncingState(1),
       mocks: () => ({EnableGame: rejecting()}),

@@ -58,7 +58,7 @@ Build DSNs only through `sqliteDSN`. Do not concatenate paths into DSN strings (
 
 ### Mechanism
 
-- `migrations` is an ordered slice of `migration{version, name, sql, compact}` in `db.go`. Currently four entries: `{version: 1, name: "initial_schema", sql: initialSchemaSQL}`, `{version: 2, name: "cover_cached_flag", sql: coverCachedFlagSQL, compact: true}`, `{version: 3, name: "rewrite_stored_sync_text", sql: rewriteStoredSyncTextSQL, compact: true}` and `{version: 4, name: "add_lookup_indexes_and_prune_snapshots", sql: lookupIndexesAndPruneSnapshotsSQL}`.
+- `migrations` is an ordered slice of `migration{version, name, sql, compact}` in `db.go`. Currently six entries: `{version: 1, name: "initial_schema", sql: initialSchemaSQL}`, `{version: 2, name: "cover_cached_flag", sql: coverCachedFlagSQL, compact: true}`, `{version: 3, name: "rewrite_stored_sync_text", sql: rewriteStoredSyncTextSQL, compact: true}`, `{version: 4, name: "add_lookup_indexes_and_prune_snapshots", sql: lookupIndexesAndPruneSnapshotsSQL}`, `{version: 5, name: "unowned_dlc_sets", sql: unownedDLCSetsSQL}` and `{version: 6, name: "not_interested_flag", sql: notInterestedFlagSQL}`.
 - `latestVersion()` is the maximum `version` in that slice. A fully migrated database has `user_version = latestVersion()` and a `schema_migrations` row for every version.
 - `schema_migrations(version integer primary key, name text not null, applied_at text not null)` is created by `ensureMigrationsTable` inside the migration transaction (`CREATE TABLE IF NOT EXISTS`). `applied_at` is UTC RFC3339.
 - `inspectSchema` reads `PRAGMA user_version`, whether `schema_migrations` exists, whether any user table exists, and `max(version)` from `schema_migrations` (0 if absent). A failed query is returned as an error, never read as "absent": `tableExists` and `hasUserTables` return `(bool, error)`, and a database whose check fails is not treated as empty (which would skip the backup and run the baseline over existing data). The user-table check is `name not like 'sqlite_%'`. In SQL `LIKE`, `_` is a one-character wildcard, so the pattern also excludes names that start with `sqlite` followed by any single character; `LIKE` matching is ASCII case-insensitive. No table in the schema is affected.
@@ -93,7 +93,9 @@ Build DSNs only through `sqliteDSN`. Do not concatenate paths into DSN strings (
   1. Prune `game_snapshots` (`pruneSnapshotsSQL`). For each `(profile_id, appid, groupid)` it keeps the row with the highest `id` (the latest) and the row with the highest `id` among rows with `is_completed=1`, and deletes the rest. Order is by `id` (autoincrement), not `synced_at`. The readers need only whether a completed row exists, whether any row exists, and which appids have rows. The latest row is kept because it is the newest state of the entry. Nothing references `game_snapshots` by foreign key, so the delete fires no FK checks. Running the SQL again deletes nothing.
   2. Create the lookup indexes (`lookupIndexesSQL`, `CREATE INDEX IF NOT EXISTS`), listed under [Lookup indexes](#lookup-indexes-migration-4).
 - Not compact: there is no `VACUUM` at startup. The pruned rows stay in free pages in the file until a later `VACUUM` or reuse. The data is not sensitive and nothing reads it.
-- Downgrade is not supported. A database at version 4 is refused by older builds with the "newer than this build supports" error. The pre-upgrade backup is at version 3, so restoring it (with a build that opens version 3) is the only way back to the full history.
+- Migration 5 `unowned_dlc_sets` (`unownedDLCSetsSQL`, not compact) creates `profile_unowned_dlc_sets` and its two indexes (see [`profile_unowned_dlc_sets`](#profile_unowned_dlc_sets)). It is additive: no existing row changes, and no `profile_games`, `game_snapshots` or tag row is created. The table starts empty and fills on the next game sync of each app.
+- Migration 6 `not_interested_flag` (`notInterestedFlagSQL`, not compact) adds `profile_game_flags.not_interested integer not null default 0`. It is additive: existing flag rows read 0, and no `profile_games`, `game_snapshots` or tag row is created or changed. The `ALTER TABLE` runs once; the migration is recorded in `schema_migrations` like the others.
+- Downgrade is not supported. A database at version 6 is refused by older builds with the "newer than this build supports" error. The pre-upgrade backup for migration 6 is at version 5. The pre-upgrade backup for migration 5 is at version 4. Restoring the backup taken before migration 4 (version 3, opened by a build that reads version 3) is the only way back to the full snapshot history.
 - Timing (development Linux machine, WAL): about 1 s at 1M snapshot rows for the prune and index SQL; about 1 s at 1M snapshot rows for `OpenAndMigrate`, including the pre-migration backup (`TestMigration4TimingAtOneMillionSnapshots`, run with `-v`). `OpenAndMigrate` runs during `ServiceStartup`, before the window opens.
 
 ### Backup before migration
@@ -122,7 +124,7 @@ Runs only when a migration is pending and the database already contains user tab
 
 ## Schema reference
 
-All tables are created by migration 1 (`initial_schema`), except `schema_migrations`, which `migrate` creates. Migration 2 changes only `cover_images` (its `path` column is replaced by `cached`). Migration 3 changes no columns; it rewrites the text in `profile_games.last_error` and `sync_runs.error`. Migration 4 changes no columns; it deletes older `game_snapshots` rows and adds indexes (see [Lookup indexes](#lookup-indexes-migration-4)). Columns are listed in definition order. "PK" is primary key; "FK" is foreign key. No `ON DELETE` or `ON UPDATE` actions are declared anywhere, so the default `NO ACTION` applies: deleting a referenced parent row fails while children exist. The repository deletes children first (see `ClearProfileData` in [repository.md](repository.md)). Besides primary keys, `NOT NULL` and foreign keys, the only uniqueness constraint is `UNIQUE` on `profiles.steam_id64`. There are no `CHECK` constraints.
+All tables are created by migration 1 (`initial_schema`), except `schema_migrations`, which `migrate` creates. Migration 2 changes only `cover_images` (its `path` column is replaced by `cached`). Migration 3 changes no columns; it rewrites the text in `profile_games.last_error` and `sync_runs.error`. Migration 4 changes no columns; it deletes older `game_snapshots` rows and adds indexes (see [Lookup indexes](#lookup-indexes-migration-4)). Migration 5 creates `profile_unowned_dlc_sets`, the only table added after migration 1. Migration 6 adds the `not_interested` column to `profile_game_flags`. Columns are listed in definition order. "PK" is primary key; "FK" is foreign key. No `ON DELETE` or `ON UPDATE` actions are declared anywhere, so the default `NO ACTION` applies: deleting a referenced parent row fails while children exist. The repository deletes children first (see `ClearProfileData` in [repository.md](repository.md)). Besides primary keys, `NOT NULL` and foreign keys, the only uniqueness constraint is `UNIQUE` on `profiles.steam_id64`. There are no `CHECK` constraints.
 
 ### `settings`
 
@@ -220,7 +222,7 @@ One row per profile entry: `(profile, app, groupid)`. This is the dashboard card
 | `suggestion_score` | real | yes | | | |
 | `is_completed` | integer | no | | `0` | |
 | `was_completed` | integer | no | | `0` | Set by sync, or recomputed by `MarkGamePreviouslyCompleted`. |
-| `newly_incomplete` | integer | no | | `0` | Not complete, and either previously completed with new achievements added, or a new set of a game scanned before (see [syncer.md](syncer.md)). |
+| `newly_incomplete` | integer | no | | `0` | Not complete, and either previously completed with new achievements added, or a new set of a game scanned before whose base set was complete when the set was added or at the previous sync (see [syncer.md](syncer.md)). |
 | `sync_warning` | integer | no | | `0` | Latest sync for this entry failed. |
 | `dlc_not_owned` | integer | no | | `0` | DLC-bound set whose DLC the profile does not own. |
 | `last_error` | text | yes | | | |
@@ -331,6 +333,7 @@ User flags and disables per entry. Kept by pruning, so flags survive when an ent
 | `disabled_reason` | text | yes | | | `manual` or `not_owned`. |
 | `created_at` | text | no | | | |
 | `updated_at` | text | no | | | |
+| `not_interested` | integer | no | | `0` | User flag "Not interested", added by migration 6. `ALTER TABLE` appends it, so it is the last column of a migrated database. A row may exist with no `profile_games` entry (a Discovery-listed set). Toggled by `ToggleNotInterested`. |
 
 Index: `idx_profile_game_flags_profile_disabled (profile_id, disabled)`.
 
@@ -349,6 +352,30 @@ Cached dashboard tags per entry, recomputed by the repository. See [repository.m
 | `computed_at` | text | no | | |
 
 Index: `idx_profile_game_tags_profile_tag (profile_id, tag)`.
+
+### `profile_unowned_dlc_sets`
+
+Unowned DLC sets listed for the Discovery list (migration 5). One row per `(profile, app, groupid)`: a DLC-bound achievement set the profile does not own and that is not stored as an entry, with at least one countable achievement. Written by `SaveGameSync` from `GameSyncUpdate.UnownedSets` (see [syncer.md](syncer.md#set-eligibility-and-entries)); read only by the Discovery list (see [repository.md](repository.md#discovery-list-dashboardgo)).
+
+| Column | Type | Null | Key | Notes |
+| --- | --- | --- | --- | --- |
+| `profile_id` | integer | no | PK (part), FK to `profiles.id` | |
+| `appid` | integer | no | PK (part), FK to `games.appid` | The base game. |
+| `groupid` | integer | no | PK (part) | The set's groupid (non-zero). |
+| `dlcappid` | integer | no | | DLC app id. The cover image app id of the set. |
+| `name` | text | no | | Raw set name from the schema. Empty when the set has none. |
+| `sort_order` | integer | no | | The set's order in the schema. |
+| `total_achievements` | integer | no | | Counted (non-archived) achievements. |
+| `global_avg_percent` | real | yes | | Average global unlock percent over the counted locked achievements with a known percent. NULL when none is known. |
+| `updated_at` | text | no | | Time of the sync that wrote the row. |
+
+Indexes: `idx_profile_unowned_dlc_sets_appid (appid)` (the `games` orphan check in `deleteOrphanRowsForAppIDs` and the app branch of `orphanCoverRowsSQL`), `idx_profile_unowned_dlc_sets_dlcappid (dlcappid)` (the DLC branch of `orphanCoverRowsSQL`). The primary key leads with `profile_id`, which serves the per-profile reads (Discovery, `replaceUnownedSets`).
+
+Rules:
+
+- A listed set has no `profile_games`, `game_snapshots`, `profile_game_tags`, `achievements` or `game_sets` row. It affects no counter, tag or new-set rule.
+- Each game sync with a known ownership answer replaces the app's rows. With an unknown answer (empty user groups) only the rows of sets written in that sync are removed, so a set that became an entry is never listed too.
+- Rows are removed when the set becomes owned (it is then written as an entry), when a later sync no longer reports it, when the app is no longer owned (the `SaveOwnedGames` sweep), and by `ClearProfileData`.
 
 ### Lookup indexes (migration 4)
 
@@ -384,6 +411,8 @@ erDiagram
     profiles |o--o{ sync_runs : "profile_id (nullable)"
     profiles ||--o{ profile_game_flags : "profile_id"
     profiles ||--o{ profile_game_tags : "profile_id"
+    profiles ||--o{ profile_unowned_dlc_sets : "profile_id"
+    games ||--o{ profile_unowned_dlc_sets : "appid"
     games ||--o{ game_sets : "appid"
     games ||--o{ profile_games : "appid"
     games ||--o{ profile_owned_games : "appid"
@@ -468,6 +497,7 @@ erDiagram
         integer groupid PK
         integer manual_was_completed
         integer missing_achievements_in_dlc
+        integer not_interested
         integer disabled
         text disabled_reason
     }
@@ -487,6 +517,17 @@ erDiagram
         text checked_at
         text downloaded_at
         integer cached
+    }
+    profile_unowned_dlc_sets {
+        integer profile_id PK
+        integer appid PK
+        integer groupid PK
+        integer dlcappid
+        text name
+        integer sort_order
+        integer total_achievements
+        real global_avg_percent
+        text updated_at
     }
     settings {
         text key PK
@@ -510,6 +551,7 @@ erDiagram
 - `games` rows are shared. Per-profile state lives only in `profile_*` tables. `ClearProfileData` removes a `games` row only when nothing in the database references it (`deleteOrphanRowsForAppIDs`).
 - `profile_games` and `profile_game_flags` are separate on purpose: pruning an entry (a set Steam no longer reports) deletes the `profile_games` row and its tags, but keeps the flags and snapshots.
 - A `cover_images` row with `cached = 1` refers to a file under `<GameImages>/<image_appid>/<file_name>` (see [covers.md](covers.md)). The database never stores filesystem paths: the file is found from the image id and file name only.
+- A `(profile_id, appid, groupid)` is either a `profile_games` entry or a `profile_unowned_dlc_sets` row, never both. The writers keep them apart: a listing holds only sets that are not stored as entries, and a sync that writes a set as an entry removes its listed row (`replaceUnownedSets`). The Discovery query also ignores a listed row whose key has a `profile_games` row, so a duplicate could not be shown twice even if the invariant were broken.
 - Disabled entries have no `profile_game_tags` rows. Every path that disables an entry deletes its tags, and recompute returns early (after deleting) for disabled entries.
 - Database files and backups are restricted to the owner where the OS supports it: directories `0700`, DB, WAL, SHM, backup files `0600`. Windows ignores these bits; ACLs apply.
 - Backups are written only before a migration on a database that already has user tables. They are never deleted automatically.

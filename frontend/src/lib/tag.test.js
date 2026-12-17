@@ -1,11 +1,13 @@
 import {describe, expect, test} from 'vitest'
 import {matchesTagFilter} from './filter.js'
-import {gameTags, suggestionTagOptions, tagCountFromGames, tagCountsFromGames, tagDescription, tagLabel, tagTone} from './tag.js'
+import {discoveryCardTags, gameTags, suggestionTagOptions, tagCountFromGames, tagCountsFromGames, tagDescription, tagLabel, tagTone} from './tag.js'
 
-// Backend incomplete tag names. MUST stay in sync with internal/repository/tags.go: the profileGameTags sort list and
-// the stat/issue tag candidates (statTagCandidates, issueTagCandidates). Checked against that file when this list was
-// last edited. 'completed' is excluded because it is not offered as a filter chip.
-const backendIncompleteTags = ['new_achievements_added', 'almost_there', 'in_progress', 'untouched', 'no_achievements', 'missing_achievements_in_dlc', 'missing_cover_art', 'sync_warning', 'dlc_not_owned']
+// Backend incomplete tag names offered as filter chips. MUST stay in sync with internal/repository/tags.go: the
+// profileGameTags sort list and the stat/issue tag candidates (statTagCandidates, issueTagCandidates). Checked against
+// that file when this list was last edited. 'completed' is excluded because it is not offered as a filter chip, and
+// 'dlc_not_owned' is excluded because unowned DLC sets live only on Discovery, never in a chip view. 'not_interested'
+// is the manual flag, stored by the backend like the other issue tags.
+const backendIncompleteTags = ['new_achievements_added', 'almost_there', 'in_progress', 'untouched', 'no_achievements', 'missing_achievements_in_dlc', 'not_interested', 'missing_cover_art', 'sync_warning']
 
 describe('gameTags', () => {
   test('hides new-achievement and DLC-missing tags on completed cards', () => {
@@ -90,8 +92,12 @@ describe('suggestion tag options', () => {
     expect(new Set(suggestionTagOptions).size).toBe(suggestionTagOptions.length)
   })
 
+  test('offers no chip for dlc_not_owned, since no chip view holds unowned DLC sets', () => {
+    expect(suggestionTagOptions).not.toContain('dlc_not_owned')
+  })
+
   test('pins the chip order: neutral tags adjacent after untouched, danger tags last', () => {
-    expect(suggestionTagOptions).toEqual(['new_achievements_added', 'almost_there', 'in_progress', 'untouched', 'unvetted', 'no_achievements', 'set', 'dlc', 'dlc_not_owned', 'missing_achievements_in_dlc', 'missing_cover_art', 'sync_warning'])
+    expect(suggestionTagOptions).toEqual(['new_achievements_added', 'almost_there', 'in_progress', 'untouched', 'unvetted', 'no_achievements', 'set', 'dlc', 'missing_achievements_in_dlc', 'not_interested', 'missing_cover_art', 'sync_warning'])
   })
 
   test('card tags use the filter chip order for every chip tag', () => {
@@ -186,6 +192,66 @@ describe('dlc_not_owned tag', () => {
   test('uses the danger tone group shared with Achievements in DLC', () => {
     expect(tagTone('dlc_not_owned')).toBe('danger')
     expect(tagTone('dlc_not_owned')).toBe(tagTone('missing_achievements_in_dlc'))
+  })
+})
+
+describe('not_interested tag', () => {
+  test('uses the neutral tone, the Not interested label and the hover text', () => {
+    expect(tagTone('not_interested')).toBe('neutral')
+    expect(tagLabel('not_interested')).toBe('Not interested')
+    expect(tagDescription('not_interested')).toBe('You marked this set as not interesting. Set manually from the card menu.')
+  })
+
+  test('sorts after Achievements in DLC and before Missing cover art', () => {
+    const tags = gameTags({tags: ['sync_warning', 'missing_cover_art', 'not_interested', 'missing_achievements_in_dlc']})
+
+    expect(tags).toEqual(['missing_achievements_in_dlc', 'not_interested', 'missing_cover_art', 'sync_warning'])
+  })
+
+  test('is shown on incomplete cards and hidden on completed ones, even when stored', () => {
+    expect(gameTags({isCompleted: false, tags: ['not_interested']})).toEqual(['not_interested'])
+    expect(gameTags({isCompleted: true, tags: ['completed', 'not_interested']})).toEqual(['completed'])
+  })
+
+  test('is counted on incomplete games only, so a completed flagged set does not count', () => {
+    const games = [
+      {isCompleted: true, tags: ['completed', 'not_interested']},
+      {isCompleted: false, tags: ['not_interested']},
+      {isCompleted: false, tags: ['in_progress']}
+    ]
+
+    expect(tagCountsFromGames(games).not_interested).toBe(1)
+    expect(tagCountFromGames(games, 'not_interested')).toBe(1)
+  })
+
+  test('is a filter chip right after Achievements in DLC', () => {
+    const index = suggestionTagOptions.indexOf('not_interested')
+
+    expect(index).toBeGreaterThan(-1)
+    expect(suggestionTagOptions[index - 1]).toBe('missing_achievements_in_dlc')
+  })
+})
+
+describe('discoveryCardTags', () => {
+  test('gives every Discovery card set, dlc and dlc_not_owned', () => {
+    expect(discoveryCardTags({notInterested: false})).toEqual(['set', 'dlc', 'dlc_not_owned'])
+    expect(discoveryCardTags({})).toEqual(['set', 'dlc', 'dlc_not_owned'])
+  })
+
+  test('adds not_interested after Not owned on a flagged card', () => {
+    const card = {groupId: 1, dlcAppId: 4173830, notInterested: true}
+
+    expect(discoveryCardTags(card)).toEqual(['set', 'dlc', 'dlc_not_owned', 'not_interested'])
+    expect(gameTags({...card, tags: discoveryCardTags(card)})).toEqual(['set', 'dlc', 'dlc_not_owned', 'not_interested'])
+  })
+
+  test('filters on not_interested only for flagged cards', () => {
+    const flagged = {groupId: 1, dlcAppId: 4173830, tags: discoveryCardTags({notInterested: true})}
+    const plain = {groupId: 1, dlcAppId: 4173830, tags: discoveryCardTags({notInterested: false})}
+
+    expect(matchesTagFilter(flagged, 'not_interested')).toBe(true)
+    expect(matchesTagFilter(plain, 'not_interested')).toBe(false)
+    expect(tagCountsFromGames([flagged, plain]).not_interested).toBe(1)
   })
 })
 

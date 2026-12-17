@@ -7,7 +7,7 @@
   import DisabledView from './DisabledView.svelte'
   import SettingsView from './SettingsView.svelte'
   import UpdateBanner from './UpdateBanner.svelte'
-  import {gameTags} from '../tag.js'
+  import {discoveryCardTags, gameTags} from '../tag.js'
   let {
     state,
     // updates: the update store (lib/update.js). Optional; without it no update UI shows.
@@ -29,6 +29,7 @@
     filteredCompleted = [],
     filteredWarnings = [],
     filteredDisabled = [],
+    filteredDiscovery = [],
     viewFiltered = false,
     gameActionLoading = false,
     clearingData = false,
@@ -56,8 +57,22 @@
     showDisabledReasonLabel
   } = $props()
 
-  let tagFilterVisible = $derived((activeView === 'suggestions' || activeView === 'completed') && visibleTagFilterOptions.length > 0)
-  let tagFilterLabel = $derived(activeView === 'completed' ? 'Filter completed games by tag' : 'Filter not completed games by tag')
+  // Discovery always shows the panel (its All chip counts the view), even when no card is flagged and no chip is offered.
+  // Not completed and Completed show it only while a chip has a count.
+  let tagFilterVisible = $derived(activeView === 'discovery' || ((activeView === 'suggestions' || activeView === 'completed') && visibleTagFilterOptions.length > 0))
+  let tagFilterLabel = $derived(activeView === 'completed' ? 'Filter completed games by tag' : activeView === 'discovery' ? 'Filter discovery games by tag' : 'Filter not completed games by tag')
+  // Discovery entries are unowned DLC sets, rendered by the same GameCard as every other view. The user owns none of
+  // the set, so it has no unlocks (empty bar, `0 / N`), and the set's global average unlock rate is the "Missing avg
+  // unlock" line (every achievement of the set is missing). Tags are card.tags, set by App.svelte; the discoveryCardTags
+  // fallback only covers a raw card passed in without them (shell tests). They go through gameTags, so chip order
+  // matches other cards. completedSets only sorts on the backend and is not shown.
+  let discoveryGames = $derived(filteredDiscovery.map((card) => ({
+    ...card,
+    tags: card.tags ?? discoveryCardTags(card),
+    unlockedAchievements: 0,
+    completionPercent: 0,
+    missingAvgUnlock: card.globalAvgPercent ?? null
+  })))
   // Search text is trimmed so a trailing space does not reset the incremental grid.
   let listResetKey = $derived(`${viewSearch.trim()}|${activeTagFilter}`)
 
@@ -85,14 +100,17 @@
   {#if activeView !== 'settings'}
     <section class="view-toolbar" aria-label="Search current view"><div class="search-field"><input bind:this={viewSearchInput} class="search-input" type="search" placeholder="Search games in this view" bind:value={viewSearch} oninput={(e) => onViewSearch(e.currentTarget.value)} />{#if viewSearch}<button type="button" class="search-clear" aria-label="Clear search" onclick={clearSearch}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M4 4L12 12M12 4L4 12" /></svg></button>{/if}</div>{#if tagFilterVisible}<div class="tag-filter-panel" aria-label={tagFilterLabel}><div class="tag-filter-heading"><span>Filter by tag</span>{#if activeTagFilter}<button class="link-button" onclick={() => onActiveTagFilter('')}>Clear tag filter</button>{/if}</div><div class="tag-filter-list"><button class="tag tag-filter" class:active={!activeTagFilter} aria-pressed={!activeTagFilter} onclick={() => onActiveTagFilter('')}>All <span>{integer(tagFilterGames.length)}</span></button>{#each visibleTagFilterOptions as tag}<button class={`tag tag-filter ${toneClass(tagTone(tag))}`} class:active={activeTagFilter === tag} aria-pressed={activeTagFilter === tag} onclick={() => onActiveTagFilter(tag)}>{tagLabel(tag)} <span>{integer(tagFilterCounts[tag])}</span></button>{/each}</div></div>{/if}</section>
   {/if}
+  {#snippet gameCard(game)}<GameCard {game} {gameTags} {tagLabel} {toneClass} {tagTone} {gameTitle} {gameWarning} {hasAchievements} {shouldShowSyncErrorMessage} {cardProgress} {completionLabel} {formatPlaytime} {pct} {missingAvgUnlockLabel} onContextMenu={onOpenGameMenu} />{/snippet}
   {#if activeView === 'suggestions'}
-    {#if filteredSuggestions.length}<IncrementalGrid items={filteredSuggestions} resetKey={listResetKey} gridClass="game-grid incomplete-grid">{#snippet children(game)}<GameCard {game} {gameTags} {tagLabel} {toneClass} {tagTone} {gameTitle} {gameWarning} {hasAchievements} {shouldShowSyncErrorMessage} {cardProgress} {completionLabel} {formatPlaytime} {pct} {missingAvgUnlockLabel} onContextMenu={onOpenGameMenu} />{/snippet}</IncrementalGrid>{:else}<p class="empty-state">{viewFiltered ? 'No games match the current filters.' : 'No incomplete games found yet.'}</p>{/if}
+    {#if filteredSuggestions.length}<IncrementalGrid items={filteredSuggestions} resetKey={listResetKey} gridClass="game-grid">{#snippet children(game)}{@render gameCard(game)}{/snippet}</IncrementalGrid>{:else}<p class="empty-state">{viewFiltered ? 'No games match the current filters.' : 'No incomplete games found yet.'}</p>{/if}
   {:else if activeView === 'completed'}
-    <section class="section-block"><div class="section-head"><h2>Completed games</h2><span class="pill">{filteredCompleted.length} results</span></div>{#if filteredCompleted.length}<IncrementalGrid items={filteredCompleted} resetKey={listResetKey} gridClass="game-grid">{#snippet children(game)}<GameCard {game} {gameTags} {tagLabel} {toneClass} {tagTone} {gameTitle} {gameWarning} {hasAchievements} {shouldShowSyncErrorMessage} {cardProgress} {completionLabel} {formatPlaytime} {pct} {missingAvgUnlockLabel} onContextMenu={onOpenGameMenu} />{/snippet}</IncrementalGrid>{:else}<p class="empty-state">{viewFiltered ? 'No matching games.' : 'No completed games found yet.'}</p>{/if}</section>
+    {#if filteredCompleted.length}<IncrementalGrid items={filteredCompleted} resetKey={listResetKey} gridClass="game-grid">{#snippet children(game)}{@render gameCard(game)}{/snippet}</IncrementalGrid>{:else}<p class="empty-state">{viewFiltered ? 'No games match the current filters.' : 'No completed games found yet.'}</p>{/if}
   {:else if activeView === 'warnings'}
     <SyncErrorsView games={filteredWarnings} {viewSearch} {tagLabel} {toneClass} {tagTone} {gameTitle} {gameWarning} {hasAchievements} {shouldShowSyncErrorMessage} {completionLabel} {pct} {gameActionLoading} {onOpenGameMenu} onRunGameAction={onRunGameAction} />
   {:else if activeView === 'disabled'}
     <DisabledView games={filteredDisabled} {viewSearch} {gameTitle} {gameWarning} {hasAchievements} {completionLabel} {pct} {formatPlaytime} {gameActionLoading} {onRunGameAction} showDisabledReasonLabel={showDisabledReasonLabel} />
+  {:else if activeView === 'discovery'}
+    {#if filteredDiscovery.length}<IncrementalGrid items={discoveryGames} resetKey={listResetKey} gridClass="game-grid">{#snippet children(game)}{@render gameCard(game)}{/snippet}</IncrementalGrid>{:else}<p class="empty-state">{viewFiltered ? 'No games match the current filters.' : 'No unowned DLC with achievements found.'}</p>{/if}
   {:else}
     <SettingsView {state} {updates} {clearingData} {savingSettings} onClearData={onClearData} onSetLibrarySettings={onSetLibrarySettings} />
   {/if}

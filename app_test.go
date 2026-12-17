@@ -1678,6 +1678,7 @@ func TestGameActionsRequireActiveProfile(t *testing.T) {
 		"EnableGame":                         func() (AppState, error) { return app.EnableGame(10, 0) },
 		"MarkGamePreviouslyCompleted":        func() (AppState, error) { return app.MarkGamePreviouslyCompleted(10, 0) },
 		"ToggleGameMissingAchievementsInDLC": func() (AppState, error) { return app.ToggleGameMissingAchievementsInDLC(10, 0) },
+		"ToggleGameNotInterested":            func() (AppState, error) { return app.ToggleGameNotInterested(10, 0) },
 	}
 	for name, action := range actions {
 		t.Run(name, func(t *testing.T) {

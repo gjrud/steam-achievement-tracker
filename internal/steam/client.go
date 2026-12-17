@@ -108,6 +108,9 @@ type GameAchievements struct {
 type UserAchievements struct {
 	Unlocked map[int64]*int64 // internal_key -> unlock_time (nil when Steam sent 0)
 	Groups   map[int64]bool   // groupids present in the user response
+	// NotAchievable marks groupids present in the user response with is_achievable:false. Steam keeps an unowned
+	// DLC's group in the response with that flag, so presence alone does not prove ownership. Absent flag => not marked.
+	NotAchievable map[int64]bool
 }
 
 func New(apiKey string) *Client {
@@ -542,8 +545,8 @@ func (c *Client) GetGameAchievements(ctx context.Context, appID int64) (GameAchi
 	return result, nil
 }
 
-// GetUserAchievements returns the unlocked achievements and present groupids of a player for one game.
-// Locked achievements are not listed by Steam. EResult 42 yields empty maps and no error.
+// GetUserAchievements returns the unlocked achievements, present groupids, and is_achievable:false groupids of a
+// player for one game. Locked achievements are not listed by Steam. EResult 42 yields empty maps and no error.
 func (c *Client) GetUserAchievements(ctx context.Context, steamID64 string, appID int64) (UserAchievements, error) {
 	var payload struct {
 		Response struct {
@@ -553,12 +556,13 @@ func (c *Client) GetUserAchievements(ctx context.Context, steamID64 string, appI
 				UnlockTime  flexibleInt  `json:"unlock_time"`
 			} `json:"achievements"`
 			Groups []struct {
-				GroupID int64 `json:"groupid"`
+				GroupID      int64             `json:"groupid"`
+				IsAchievable notAchievableFlag `json:"is_achievable"`
 			} `json:"groups"`
 		} `json:"response"`
 	}
 	q := url.Values{"key": {c.APIKey}, "steamid": {steamID64}, "appid": {strconv.FormatInt(appID, 10)}, "format": {"json"}}
-	result := UserAchievements{Unlocked: map[int64]*int64{}, Groups: map[int64]bool{}}
+	result := UserAchievements{Unlocked: map[int64]*int64{}, Groups: map[int64]bool{}, NotAchievable: map[int64]bool{}}
 	code, err := c.getJSONWithEResult(ctx, "/IPlayerService/GetUserAchievements/v1/", q, &payload)
 	if err != nil {
 		return UserAchievements{}, err
@@ -579,6 +583,9 @@ func (c *Client) GetUserAchievements(ctx context.Context, steamID64 string, appI
 	}
 	for _, g := range payload.Response.Groups {
 		result.Groups[g.GroupID] = true
+		if bool(g.IsAchievable) {
+			result.NotAchievable[g.GroupID] = true
+		}
 	}
 	return result, nil
 }
@@ -1096,6 +1103,23 @@ func (b *flexibleBool) UnmarshalJSON(data []byte) error {
 		}
 		*b = value != 0
 	}
+	return nil
+}
+
+// notAchievableFlag is true only when is_achievable is a clear false: false in any letter case, or a numeric zero,
+// bare or quoted. The flag only feeds the unowned-DLC guess, so it never fails the decode: a missing, null, empty or
+// unrecognised value stays false and leaves the group marked as achievable. A game's sync must not fail on an odd
+// value in this field.
+type notAchievableFlag bool
+
+func (n *notAchievableFlag) UnmarshalJSON(data []byte) error {
+	text := strings.ToLower(strings.Trim(strings.TrimSpace(string(data)), `"`))
+	if text == "false" {
+		*n = true
+		return nil
+	}
+	value, err := strconv.ParseFloat(text, 64)
+	*n = err == nil && value == 0
 	return nil
 }
 

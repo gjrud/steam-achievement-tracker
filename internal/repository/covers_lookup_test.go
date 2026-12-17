@@ -206,10 +206,13 @@ func TestCoverLookupQueriesUseIndexes(t *testing.T) {
 
 	// orphanCoverRowsSQL: both NOT EXISTS subqueries are index searches. Each one searches pg by appid (the appid
 	// check directly, the DLC entry check through the join), so the plan needs two such lines.
+	// The unowned DLC probes (profile_unowned_dlc_sets, alias u): one by dlcappid, one by appid.
 	orphans := queryPlan(t, repo.db, orphanCoverRowsSQL, "[100]")
 	assertPlanLine(t, "orphan dlcappid check", orphans, "SEARCH gs USING INDEX idx_game_sets_dlcappid")
 	assertPlanSearchCount(t, "orphan pg checks", orphans, "pg", "idx_profile_games_appid", 2)
-	assertNoFullScan(t, "orphan", orphans, "pg", "gs")
+	assertPlanSearchCount(t, "orphan unowned dlcappid check", orphans, "u", "idx_profile_unowned_dlc_sets_dlcappid", 1)
+	assertPlanSearchCount(t, "orphan unowned appid check", orphans, "u", "idx_profile_unowned_dlc_sets_appid", 1)
+	assertNoFullScan(t, "orphan", orphans, "pg", "gs", "u")
 }
 
 // assertPlanLine fails unless some plan line starts with want.

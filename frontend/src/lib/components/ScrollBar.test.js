@@ -141,14 +141,15 @@ describe('ScrollBar thumb size and position', () => {
   test('thumb position follows the scroll ratio over the thumb travel', async () => {
     await mount({y: 1200})
 
-    // 1200 / 2400 of 429.6.
-    expect(thumbOffset()).toBeCloseTo(214.8, 5)
+    // 1200 / 2400 of 429.6 = 214.8, which the transform rounds to a whole pixel.
+    expect(thumbOffset()).toBe(215)
   })
 
   test('thumb ends flush with the track at the bottom of the page', async () => {
     await mount({y: 2400})
 
-    expect(thumbOffset() + thumbHeight()).toBeCloseTo(TRACK, 5)
+    // The offset is rounded to a whole pixel (429.6 becomes 430), so the bottom is within half a pixel of the track's end.
+    expect(thumbOffset() + thumbHeight()).toBeCloseTo(TRACK, 0)
   })
 
   test('thumb never gets shorter than 48 px', async () => {
@@ -169,7 +170,8 @@ describe('ScrollBar thumb size and position', () => {
     flushFrames()
     await tick()
 
-    expect(thumbOffset()).toBeCloseTo(107.4, 5)
+    // 0.25 of the 429.6 travel is 107.4, rounded to a whole pixel.
+    expect(thumbOffset()).toBe(107)
   })
 
   test('a window resize re-measures the thumb', async () => {

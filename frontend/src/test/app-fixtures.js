@@ -121,6 +121,8 @@ export function dashboardState(overrides = {}) {
   const disabled = overrides.disabled ?? [
     game({appid: 5, name: 'Hidden Game', disabled: true, totalAchievements: 10, unlockedAchievements: 2, completionPercent: 20, playtimeForever: 70})
   ]
+  // Discovery is empty unless a test passes cards: the backend sends unowned DLC sets only, already ordered.
+  const discovery = overrides.discovery ?? []
 
   return {
     ...baseState(),
@@ -148,8 +150,32 @@ export function dashboardState(overrides = {}) {
       suggestions,
       completed,
       warnings,
-      disabled
+      disabled,
+      discovery
     }
+  }
+}
+
+// discoveryCard builds one Discovery entry (the backend's DiscoveryCard shape). name is the set title.
+export function discoveryCard(overrides = {}) {
+  const appid = overrides.appid ?? 4000
+  const groupId = overrides.groupId ?? 1
+  return {
+    appid,
+    groupId,
+    entryKey: `${appid}:${groupId}`,
+    name: 'Unowned Pack',
+    setName: 'Pack',
+    gameName: 'Base Game',
+    dlcAppId: 4173830,
+    coverKind: '',
+    coverUrl: '',
+    playtimeForever: 0,
+    totalAchievements: 10,
+    globalAvgPercent: null,
+    completedSets: 0,
+    notInterested: false,
+    ...overrides
   }
 }
 
@@ -179,6 +205,7 @@ export function game(overrides = {}) {
     disabled: false,
     manualWasCompleted: false,
     missingAchievementsInDLC: false,
+    notInterested: false,
     dlcNotOwned: false,
     unvetted: false,
     isCompleted: false,

@@ -738,8 +738,9 @@ func TestFullSyncFetchesDLCCoverOnlyWhenStale(t *testing.T) {
 	}
 }
 
-// An unowned DLC set that is not stored is not added, so no cover is requested for its DLC id.
-func TestFullSyncSkipsCoverForUnownedDLCSet(t *testing.T) {
+// An unowned DLC set that is not stored is not added (no entry), but it is listed for Discovery, so its DLC cover is
+// requested like any set's cover.
+func TestFullSyncFetchesCoverForUnownedDLCSetListing(t *testing.T) {
 	paths := testPaths(t)
 	repo := openTestRepository(t, paths)
 	profile := testProfile(t, repo)
@@ -755,11 +756,14 @@ func TestFullSyncSkipsCoverForUnownedDLCSet(t *testing.T) {
 
 	result := runServiceOK(t, serviceWithImages(t, repo, fake, paths), profile)
 	requireSyncResult(t, result, expectedSyncResult{status: "success", total: 1, synced: 1, failed: 0})
-	if got := fake.count("store", 711); got != 0 {
-		t.Fatalf("store lookups for unowned DLC = %d, want 0 (set not added)", got)
+	if got := fake.count("store", 711); got != 1 {
+		t.Fatalf("store lookups for unowned DLC = %d, want 1 (listed for Discovery)", got)
 	}
-	if _, ok, err := repo.GetCover(711); err != nil || ok {
-		t.Fatalf("cover row for unowned DLC: ok=%v err=%v, want no row", ok, err)
+	if _, ok, err := repo.GetCover(711); err != nil || !ok {
+		t.Fatalf("cover row for unowned DLC: ok=%v err=%v, want a row", ok, err)
+	}
+	if card, ok := discoveryCardByKey(t, repo, profile.ID, "710:1"); !ok || card.DLCAppID != 711 {
+		t.Fatalf("discovery card = %#v (found %v), want the unowned DLC set of 711", card, ok)
 	}
 	if cards := cardsForApp(allCards(t, repo, profile.ID), 710); len(cards) != 1 || cards[0].GroupID != 0 {
 		t.Fatalf("cards = %#v, want base entry only", cards)
@@ -1353,6 +1357,60 @@ func TestBuildSetEntriesDLCNotOwnedWithoutUnlocksOrGroupFlag(t *testing.T) {
 	}
 }
 
+// Steam keeps an unowned DLC's group in the user response with is_achievable:false. That group is not owned.
+func TestBuildSetEntriesDLCNotAchievableGroupIsNotOwned(t *testing.T) {
+	game := pws2Game()
+	user := steam.UserAchievements{
+		Unlocked:      unlockedKeys(keysBetween(1, 40)...),
+		Groups:        groupSet(0, 1, 2),
+		NotAchievable: groupSet(1),
+	}
+
+	entries := buildSetEntries(2968420, game, user)
+	if len(entries) != 3 {
+		t.Fatalf("entries = %#v, want base plus both DLC sets", entries)
+	}
+	if !entries[1].DLCNotOwned || entries[2].DLCNotOwned {
+		t.Fatalf("DLC flags = %v, %v; want DLC 1 flagged (is_achievable:false, no unlocks), DLC 2 unflagged", entries[1].DLCNotOwned, entries[2].DLCNotOwned)
+	}
+}
+
+// An is_achievable:false group with an unlocked achievement is still owned: the unlock proves the DLC.
+func TestBuildSetEntriesDLCNotAchievableWithUnlockIsOwned(t *testing.T) {
+	game := pws2Game()
+	user := steam.UserAchievements{
+		Unlocked:      unlockedKeys(append(keysBetween(1, 40), 41)...),
+		Groups:        groupSet(0, 1),
+		NotAchievable: groupSet(1),
+	}
+
+	entries := buildSetEntries(2968420, game, user)
+	if len(entries) != 3 {
+		t.Fatalf("entries = %#v, want base plus both DLC sets", entries)
+	}
+	if entries[1].DLCNotOwned {
+		t.Fatal("DLC 1 flagged not owned despite an unlocked achievement, want owned")
+	}
+}
+
+// A group present without an is_achievable flag stays owned, as before the flag was read.
+func TestBuildSetEntriesDLCPresentWithoutAchievableFlagIsOwned(t *testing.T) {
+	game := pws2Game()
+	user := steam.UserAchievements{
+		Unlocked:      unlockedKeys(keysBetween(1, 40)...),
+		Groups:        groupSet(0, 1),
+		NotAchievable: map[int64]bool{},
+	}
+
+	entries := buildSetEntries(2968420, game, user)
+	if len(entries) != 3 {
+		t.Fatalf("entries = %#v, want base plus both DLC sets", entries)
+	}
+	if entries[1].DLCNotOwned {
+		t.Fatal("DLC 1 flagged not owned though its group is present without is_achievable:false, want owned")
+	}
+}
+
 func TestBuildSetEntriesSynthesizesDefaultSetForMissingMetadata(t *testing.T) {
 	game := steam.GameAchievements{
 		Sets: []steam.AchievementSet{{GroupID: 0, Name: "", Public: true}},
@@ -1758,6 +1816,21 @@ func allCards(t *testing.T, repo *repository.Repository, profileID int64) []repo
 		}
 	}
 	return out
+}
+
+// discoveryCardByKey returns the Discovery card with the given entry key, and whether there is one.
+func discoveryCardByKey(t *testing.T, repo *repository.Repository, profileID int64, entryKey string) (repository.DiscoveryCard, bool) {
+	t.Helper()
+	dashboard, err := repo.Dashboard(profileID)
+	if err != nil {
+		t.Fatalf("dashboard: %v", err)
+	}
+	for _, card := range dashboard.Discovery {
+		if card.EntryKey == entryKey {
+			return card, true
+		}
+	}
+	return repository.DiscoveryCard{}, false
 }
 
 func cardsForApp(cards []repository.GameCard, appID int64) []repository.GameCard {

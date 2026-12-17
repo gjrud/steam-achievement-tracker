@@ -19,6 +19,7 @@
     SetUpdateChecksEnabled,
     SyncNow,
     ToggleGameMissingAchievementsInDLC,
+    ToggleGameNotInterested,
     ValidateProfile
   } from '../bindings/github.com/gjrud/steam-achievement-tracker/app.js'
   import SetupView from './lib/components/SetupView.svelte'
@@ -38,8 +39,8 @@
     missingAvgUnlockLabel,
     shouldShowSyncErrorMessage
   } from './lib/game.js'
-  import {matchesViewFilters, matchesSearchQuery, sortByTitle} from './lib/filter.js'
-  import {gameTags, suggestionTagOptions, tagLabel, tagTone, toneClass, tagCountsFromGames} from './lib/tag.js'
+  import {matchesDiscoverySearch, matchesTagFilter, matchesViewFilters, matchesSearchQuery, sortByTitle} from './lib/filter.js'
+  import {discoveryCardTags, gameTags, suggestionTagOptions, tagLabel, tagTone, toneClass, tagCountsFromGames} from './lib/tag.js'
   import {showDisabledReasonLabel} from './lib/disabled.js'
 
   // Replaced whole, never mutated: $state.raw skips the deep proxy.
@@ -433,7 +434,7 @@
   function shouldFocusSearch(event) {
     // Nothing typed while the clear dialog is open may reach the page behind it.
     if (clearConfirmOpen) return false
-    if (!['suggestions', 'completed', 'warnings', 'disabled'].includes(activeView)) return false
+    if (!['suggestions', 'completed', 'discovery', 'warnings', 'disabled'].includes(activeView)) return false
     if (event.metaKey || event.ctrlKey || event.altKey) return false
     if (event.key.length !== 1) return false
     return !isEditableTarget(event.target) && !isInteractiveTarget(event.target)
@@ -473,6 +474,7 @@
       let nextState
       if (action === 'previously-completed') nextState = await MarkGamePreviouslyCompleted(game.appid, game.groupId)
       else if (action === 'toggle-dlc') nextState = await ToggleGameMissingAchievementsInDLC(game.appid, game.groupId)
+      else if (action === 'toggle-not-interested') nextState = await ToggleGameNotInterested(game.appid, game.groupId)
       else if (action === 'disable') nextState = await DisableGame(game.appid, game.groupId)
       else if (action === 'enable') nextState = await EnableGame(game.appid, game.groupId)
       if (nextState) applyActionState(token, nextState)
@@ -494,21 +496,29 @@
   const suggestions = $derived(dashboard?.suggestions || [])
   const completed = $derived(sortByTitle(dashboard?.completed || []))
   const disabled = $derived(sortByTitle(dashboard?.disabled || []))
+  // Discovery keeps the backend order (completed sets, playtime, global rate, then name), with sets marked not interested
+  // last; the frontend does not re-sort it. Each card gets its tags here (including not_interested) so the Discovery tag
+  // filter can use gameTags like every other view. DashboardShell uses these tags as is.
+  const discovery = $derived((dashboard?.discovery || []).map((card) => ({...card, tags: discoveryCardTags(card)})))
   const normalizedViewSearch = $derived(viewSearch.trim().toLowerCase())
   const warningGames = $derived((dashboard?.warnings || []).filter((game) => game.syncWarning))
-  // Tag filter chips follow the active view's list; views without a tag filter get no games and no chips.
-  const tagFilterGames = $derived(activeView === 'completed' ? completed : activeView === 'suggestions' ? suggestions : [])
+  // Tag filter chips follow the active view's list. Discovery offers only not_interested: every card carries set, dlc
+  // and dlc_not_owned, so those chips would match every card. Views without a tag filter get no games and no chips.
+  const discoveryTagOptions = ['not_interested']
+  const tagFilterGames = $derived(activeView === 'completed' ? completed : activeView === 'suggestions' ? suggestions : activeView === 'discovery' ? discovery : [])
   const tagFilterCounts = $derived(tagCountsFromGames(tagFilterGames))
-  const visibleTagFilterOptions = $derived(suggestionTagOptions.filter((tag) => tagFilterCounts[tag] > 0))
+  const tagFilterOptions = $derived(activeView === 'discovery' ? discoveryTagOptions : suggestionTagOptions)
+  const visibleTagFilterOptions = $derived(tagFilterOptions.filter((tag) => tagFilterCounts[tag] > 0))
   // Drops a tag filter the view no longer offers. $effect.pre: runs before the DOM update, so child effects (the grid reset) never see the stale list.
   $effect.pre(() => {
     // It terminates: the write sets activeTagFilter to '', so the rerun stops at the activeTagFilter check and writes nothing.
-    if (activeTagFilter && !tagFilterCounts[activeTagFilter]) activeTagFilter = ''
+    if (activeTagFilter && !visibleTagFilterOptions.includes(activeTagFilter)) activeTagFilter = ''
   })
   const filteredSuggestions = $derived(suggestions.filter((game) => matchesViewFilters(game, normalizedViewSearch, activeTagFilter)))
   const filteredCompleted = $derived(completed.filter((game) => matchesViewFilters(game, normalizedViewSearch, activeTagFilter)))
   const filteredWarnings = $derived(warningGames.filter((game) => matchesSearchQuery(game, normalizedViewSearch)))
   const filteredDisabled = $derived(disabled.filter((game) => matchesSearchQuery(game, normalizedViewSearch)))
+  const filteredDiscovery = $derived(discovery.filter((card) => matchesDiscoverySearch(card, normalizedViewSearch) && matchesTagFilter(card, activeTagFilter)))
   const viewFiltered = $derived(Boolean(viewSearch.trim() || activeTagFilter))
   const clearConfirmText = $derived(appState?.profile ? appState.profile.steamId64 || appState.profile.displayName : '')
   // Same order as the screen switch below: the dashboard is the last branch.
@@ -569,6 +579,7 @@
     {filteredCompleted}
     {filteredWarnings}
     {filteredDisabled}
+    {filteredDiscovery}
     {viewFiltered}
     {gameActionLoading}
     {clearingData}
@@ -610,15 +621,19 @@
 {#if contextMenu}
   <!-- Clicks inside the menu stop here, so the window click-away handler never closes it. -->
   <div bind:this={contextMenuEl} class="context-menu" role="menu" tabindex="-1" style={`left: ${contextMenu.left}px; top: ${contextMenu.top}px; visibility: ${contextMenu.ready ? 'visible' : 'hidden'};`} onclick={(event) => event.stopPropagation()} onkeydown={(event) => { event.stopPropagation(); if (event.key === 'Escape') closeGameMenu() }}>
-    <p>{gameTitle(contextMenu.game)}</p>
     {#if activeView === 'suggestions'}
       <button type="button" onclick={() => runGameAction('previously-completed')} disabled={gameActionLoading}>{contextMenu.game.manualWasCompleted ? 'Clear previously completed flag' : 'Mark as previously completed'}</button>
       <button type="button" onclick={() => runGameAction('toggle-dlc')} disabled={gameActionLoading}>{contextMenu.game.missingAchievementsInDLC ? 'Clear DLC-missing flag' : 'Flag missing achievements in DLC'}</button>
     {/if}
-    {#if contextMenu.game.disabled}
-      <button type="button" onclick={() => runGameAction('enable')} disabled={gameActionLoading}>{contextMenu.game.isSet ? 'Re-enable set' : 'Re-enable game'}</button>
-    {:else}
-      <button type="button" class="danger" onclick={() => runGameAction('disable')} disabled={gameActionLoading}>{contextMenu.game.isSet ? 'Disable set' : 'Disable game'}</button>
+    {#if activeView === 'suggestions' || activeView === 'discovery'}
+      <button type="button" onclick={() => runGameAction('toggle-not-interested')} disabled={gameActionLoading}>{contextMenu.game.notInterested ? 'Clear not interested flag' : 'Mark as not interested'}</button>
+    {/if}
+    {#if activeView !== 'discovery'}
+      {#if contextMenu.game.disabled}
+        <button type="button" onclick={() => runGameAction('enable')} disabled={gameActionLoading}>{contextMenu.game.isSet ? 'Re-enable set' : 'Re-enable game'}</button>
+      {:else}
+        <button type="button" class="danger" onclick={() => runGameAction('disable')} disabled={gameActionLoading}>{contextMenu.game.isSet ? 'Disable set' : 'Disable game'}</button>
+      {/if}
     {/if}
   </div>
 {/if}

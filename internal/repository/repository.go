@@ -80,7 +80,9 @@ type GameCard struct {
 	LastSyncedAt         *string  `json:"lastSyncedAt"`
 	ManualWasCompleted   bool     `json:"manualWasCompleted"`
 	MissingDLC           bool     `json:"missingAchievementsInDLC"`
-	DLCNotOwned          bool     `json:"dlcNotOwned"`
+	// NotInterested is the manual not-interested flag. It is true whenever the flag is set, completed cards included.
+	NotInterested bool `json:"notInterested"`
+	DLCNotOwned   bool `json:"dlcNotOwned"`
 	// Unvetted is true when the entry's app (base game, set or DLC set of it) is not in the profile's vetted list.
 	Unvetted       bool     `json:"unvetted"`
 	ManualDisabled bool     `json:"manuallyDisabled"`
@@ -89,13 +91,38 @@ type GameCard struct {
 	Tags           []string `json:"tags"`
 }
 
+// DiscoveryCard is one unowned DLC achievement set of the Discovery list: a DLC-bound set the profile does not own,
+// whether it is stored (dlc_not_owned entry) or only listed (profile_unowned_dlc_sets). Its Name is the set title
+// (DisplayName of the game and set name), SetName is the raw set name and GameName the base game's name.
+// CompletedSets counts the app's completed owned entries (base and DLC sets, disabled ones included). GlobalAvgPercent
+// is the average global unlock percent of the set's locked counted achievements (all of them for an unowned set), nil
+// when unknown.
+type DiscoveryCard struct {
+	AppID             int64    `json:"appid"`
+	GroupID           int64    `json:"groupId"`
+	EntryKey          string   `json:"entryKey"`
+	Name              string   `json:"name"`
+	SetName           string   `json:"setName"`
+	GameName          string   `json:"gameName"`
+	DLCAppID          int64    `json:"dlcAppId"`
+	CoverKind         string   `json:"coverKind"`
+	CoverURL          string   `json:"coverUrl"`
+	PlaytimeForever   int      `json:"playtimeForever"`
+	TotalAchievements int      `json:"totalAchievements"`
+	GlobalAvgPercent  *float64 `json:"globalAvgPercent"`
+	CompletedSets     int      `json:"completedSets"`
+	// NotInterested is the manual not-interested flag of the set's entry (the flag row may have no profile_games entry).
+	NotInterested bool `json:"notInterested"`
+}
+
 type Dashboard struct {
-	Summary       Summary    `json:"summary"`
-	LatestSyncRun *SyncRun   `json:"latestSyncRun"`
-	Suggestions   []GameCard `json:"suggestions"`
-	Completed     []GameCard `json:"completed"`
-	Warnings      []GameCard `json:"warnings"`
-	Disabled      []GameCard `json:"disabled"`
+	Summary       Summary         `json:"summary"`
+	LatestSyncRun *SyncRun        `json:"latestSyncRun"`
+	Suggestions   []GameCard      `json:"suggestions"`
+	Completed     []GameCard      `json:"completed"`
+	Warnings      []GameCard      `json:"warnings"`
+	Disabled      []GameCard      `json:"disabled"`
+	Discovery     []DiscoveryCard `json:"discovery"`
 }
 
 type GameRecord struct {
@@ -130,7 +157,10 @@ type ProfileGameState struct {
 	LastSyncedAt         *string
 	ManualWasCompleted   bool
 	MissingDLC           bool
+	NotInterested        bool
 	Disabled             bool
+	// DLCNotOwned is the stored dlc_not_owned flag of an existing entry (false when there is no row).
+	DLCNotOwned bool
 	// HasHistory is true when a game_snapshots row exists for the entry, i.e. the set was seen before for this
 	// profile even though it has no profile_games row now. Filled only when the entry has no profile_games row
 	// (profileGameHistory); an existing row leaves it false.
@@ -139,6 +169,11 @@ type ProfileGameState struct {
 
 // GameSyncUpdate is one game sync. Sets holds every eligible entry (achievement set) of the game for the profile.
 // An empty Sets prunes all profile entries of the game.
+//
+// UnownedSets lists the DLC-bound sets the profile does not own that are not stored as entries. When UnownedSetsKnown
+// is true it is the complete list for the app, and the app's stored unowned rows are replaced by it. When false (Steam
+// gave no ownership answer, so no set can be told apart), the stored unowned rows are kept, except the rows of sets
+// written in this update, which are removed because the profile now has them as entries.
 type GameSyncUpdate struct {
 	ProfileID         int64
 	AppID             int64
@@ -147,7 +182,21 @@ type GameSyncUpdate struct {
 	HasAchievements   bool
 	AchievementStatus string
 	Sets              []SetSyncUpdate
+	UnownedSets       []UnownedSetUpdate
+	UnownedSetsKnown  bool
 	SyncedAt          string
+}
+
+// UnownedSetUpdate is one DLC-bound set the profile does not own and that is not stored as an entry. DLCAppID is the
+// DLC id (the cover image app id of the set). GlobalAvgPercent is the average global unlock percent of its counted
+// achievements with a known percent, nil when none is known.
+type UnownedSetUpdate struct {
+	GroupID           int64
+	Name              string
+	DLCAppID          int64
+	Order             int
+	TotalAchievements int
+	GlobalAvgPercent  *float64
 }
 
 // SetSyncUpdate is one entry (appid + groupid) of a GameSyncUpdate.
@@ -156,7 +205,7 @@ type SetSyncUpdate struct {
 	GroupID              int64
 	Name                 string // set name from Steam ("" for base set)
 	DLCAppID             int64  // 0 unless the set is bound to a DLC
-	DLCNotOwned          bool   // DLC-bound set whose DLC the profile does not own (no group flag, no unlock)
+	DLCNotOwned          bool   // DLC-bound set whose DLC the profile does not own (group absent or is_achievable:false, no unlock)
 	Order                int
 	TotalAchievements    int
 	UnlockedAchievements int

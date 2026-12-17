@@ -71,7 +71,7 @@ No data is sent to non-Steam services.
 - `AchievementSet{GroupID, Name, DLCAppID, Order, Archived, DeveloperOnly, Public, TotalAchievements, CompletionAchievements}`. `GroupID` 0 is the base set. `Name` is `localized_name`. `Public` defaults to true when Steam omits `ispublic`.
 - `SetAchievement{InternalName, Key, GroupID, Archived, GlobalPercent *float64}`. `Key` is `internal_key`, the id used by `GetUserAchievements`. `GlobalPercent` is the schema's `player_percent_unlocked` (global unlock percentage), nil when absent.
 - `GameAchievements{Achievements []SetAchievement, Sets []AchievementSet, SchemaVersion int}`. Achievements without an `internal_name` are dropped.
-- `UserAchievements{Unlocked map[int64]*int64, Groups map[int64]bool}`. `Unlocked` maps `internal_key` to unlock time (nil when 0). Locked achievements are absent from the response. `Groups` lists the groupids present in the user response.
+- `UserAchievements{Unlocked map[int64]*int64, Groups map[int64]bool, NotAchievable map[int64]bool}`. `Unlocked` maps `internal_key` to unlock time (nil when 0). Locked achievements are absent from the response. `Groups` lists the groupids present in the user response. `NotAchievable` lists the groupids whose `is_achievable` is explicitly `false` (see below).
 
 ### Error types
 
@@ -160,7 +160,7 @@ The returned slice follows the full list's order. Each game's flags come from se
 - Achievements are returned in the order Steam sends them. Grouping by `GroupID` happens in the syncer.
 - `DLCAppID` is non-zero for a DLC-bound set. The client does not check whether the profile owns that DLC; ownership is inferred from the user response (see below).
 
-`GetUserAchievements` (`/IPlayerService/GetUserAchievements/v1/`) returns only unlocked achievements (`internal_key`, `unlocked`, `unlock_time`) and the set of groupids present in the response. A locked achievement is simply absent. A groupid is present in `Groups` when Steam lists it, which the syncer uses for DLC ownership.
+`GetUserAchievements` (`/IPlayerService/GetUserAchievements/v1/`) returns only unlocked achievements (`internal_key`, `unlocked`, `unlock_time`) and the set of groupids present in the response. A locked achievement is simply absent. A groupid is present in `Groups` when Steam lists it. Steam also lists an unowned DLC's group, with `"is_achievable": false` (for example app 1217060 without any DLC: group 1 for DLC 2111850 is present with `is_achievable:false`, groups for other unowned DLC are absent). Such a groupid is in `Groups` and also in `NotAchievable`. A group is in `NotAchievable` only for a clear false: `false` in any letter case, or a numeric zero, bare or quoted. A group with no `is_achievable` field, with `true`, or with a null, empty or unrecognised value is not in `NotAchievable`. The decode never fails on this field, so an odd value cannot fail a game's sync. The syncer uses both maps for DLC ownership: a groupid in `NotAchievable` does not count as owned by presence alone.
 
 ### x-eresult handling
 

@@ -57,11 +57,37 @@ func seedDashboardFixture(t *testing.T, repo *Repository, profileID, otherProfil
 
 // Expected entry keys per dashboard list for the fixture above (profile one). Lists are in display order.
 var (
-	fixtureSuggestionKeys = []string{"200:0", "190:0", "110:0", "230:0", "160:1", "170:0", "120:0", "180:1", "170:1", "205:0", "210:0"}
+	fixtureSuggestionKeys = []string{"200:0", "190:0", "110:0", "230:0", "160:1", "170:0", "120:0", "170:1", "205:0", "210:0"}
 	fixtureCompletedKeys  = []string{"100:0", "130:0", "160:0", "240:0"}
 	fixtureWarningKeys    = []string{"120:0", "130:0"}
 	fixtureDisabledKeys   = []string{"140:0", "150:0"}
+	// The unowned DLC set 180:1 is listed in Discovery, not in the Not completed view.
+	fixtureDiscoveryKeys = []string{"180:1"}
 )
+
+// assertDiscoveryKeys checks the entry keys of a Discovery list, in order.
+func assertDiscoveryKeys(t *testing.T, name string, cards []DiscoveryCard, want []string) {
+	t.Helper()
+	got := make([]string, 0, len(cards))
+	for _, c := range cards {
+		got = append(got, c.EntryKey)
+	}
+	if !reflect.DeepEqual(got, want) && !(len(got) == 0 && len(want) == 0) {
+		t.Fatalf("%s entry keys = %v, want %v", name, got, want)
+	}
+}
+
+// discoveryByEntryKey returns the Discovery card with the given entry key, failing the test when it is missing.
+func discoveryByEntryKey(t *testing.T, cards []DiscoveryCard, entryKey string) DiscoveryCard {
+	t.Helper()
+	for _, c := range cards {
+		if c.EntryKey == entryKey {
+			return c
+		}
+	}
+	t.Fatalf("no discovery card %s in %v", entryKey, cards)
+	return DiscoveryCard{}
+}
 
 func TestDashboardFixtureListsAndFlags(t *testing.T) {
 	repo := testRepository(t)
@@ -78,6 +104,7 @@ func TestDashboardFixtureListsAndFlags(t *testing.T) {
 	assertEntryKeys(t, "completed", dashboard.Completed, fixtureCompletedKeys)
 	assertEntryKeys(t, "warnings", dashboard.Warnings, fixtureWarningKeys)
 	assertEntryKeys(t, "disabled", dashboard.Disabled, fixtureDisabledKeys)
+	assertDiscoveryKeys(t, "discovery", dashboard.Discovery, fixtureDiscoveryKeys)
 
 	// The exported GameCards must agree with the Dashboard lists for the same profile.
 	for filter, want := range map[string][]string{
@@ -99,8 +126,8 @@ func TestDashboardFixtureListsAndFlags(t *testing.T) {
 	assertEntryKeys(t, "GameCards unknown filter", unknown, fixtureSuggestionKeys)
 
 	// Card flags the lists depend on.
-	if c := cardByEntryKey(t, dashboard.Suggestions, "180:1"); !c.DLCNotOwned || !c.IsSet || c.DLCAppID != 9180 || c.SetName != "Season Pass" {
-		t.Fatalf("not-owned DLC card = %#v, want DLCNotOwned set of 9180", c)
+	if c := discoveryByEntryKey(t, dashboard.Discovery, "180:1"); c.DLCAppID != 9180 || c.SetName != "Season Pass" || c.GameName != "India DLC Game" || c.Name != "India DLC Game – Season Pass" || c.TotalAchievements != 6 {
+		t.Fatalf("discovery card = %#v, want unowned set 180:1 of DLC 9180", c)
 	}
 	if c := cardByEntryKey(t, dashboard.Suggestions, "160:1"); c.DLCAppID != 9160 || c.IsCompleted || c.Unvetted {
 		t.Fatalf("DLC set card = %#v, want incomplete vetted set of 9160", c)

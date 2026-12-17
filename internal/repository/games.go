@@ -158,7 +158,34 @@ func (r *Repository) SaveGameSync(update GameSyncUpdate) error {
 			return err
 		}
 	}
+	if err := replaceUnownedSets(tx, update, now); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// replaceUnownedSets writes the unowned DLC sets of an app (profile_unowned_dlc_sets). When the list is known, the app's
+// rows are replaced by it. When it is not known, only the rows of the sets written in this update are removed: a set
+// the profile now has as an entry must not also be listed as unowned. Nothing is inserted in that case.
+func replaceUnownedSets(tx *sql.Tx, update GameSyncUpdate, now string) error {
+	if update.UnownedSetsKnown {
+		if _, err := tx.Exec(`delete from profile_unowned_dlc_sets where profile_id=? and appid=?`, update.ProfileID, update.AppID); err != nil {
+			return err
+		}
+		for _, set := range update.UnownedSets {
+			if _, err := tx.Exec(`insert into profile_unowned_dlc_sets(profile_id, appid, groupid, dlcappid, name, sort_order, total_achievements, global_avg_percent, updated_at)
+				values(?,?,?,?,?,?,?,?,?)`, update.ProfileID, update.AppID, set.GroupID, set.DLCAppID, set.Name, set.Order, set.TotalAchievements, set.GlobalAvgPercent, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	written, err := int64sJSON(groupIDs(update.Sets))
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`delete from profile_unowned_dlc_sets where profile_id=? and appid=? and groupid in (select value from json_each(?))`, update.ProfileID, update.AppID, written)
+	return err
 }
 
 func allSetAchievements(sets []SetSyncUpdate) []AchievementRecord {
@@ -350,6 +377,28 @@ func (r *Repository) ToggleMissingAchievementsInDLC(profileID, appID, groupID in
 	return tx.Commit()
 }
 
+// ToggleNotInterested flips profile_game_flags.not_interested for one entry (insert or flip), then recomputes its
+// tags in the same transaction. The flag row may exist without a profile_games entry (a Discovery-listed set); the
+// recompute then does nothing, and the flag is still stored.
+func (r *Repository) ToggleNotInterested(profileID, appID, groupID int64) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`insert into profile_game_flags(profile_id, appid, groupid, not_interested, created_at, updated_at)
+		values(?,?,?,?,?,?)
+		on conflict(profile_id, appid, groupid) do update set not_interested=case when not_interested=1 then 0 else 1 end, updated_at=excluded.updated_at`, profileID, appID, groupID, 1, now, now); err != nil {
+		return err
+	}
+	// The flag and the tag it drives change together: a failed tag write must not leave the flag toggled.
+	if err := r.recomputeGameTagsTx(tx, profileID, appID, groupID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // HasStoredAchievementData reports whether the profile has achievement data stored for the app: an entry of the app
 // with groupid<>0 (a DLC or extra set), an entry with achievements, or the shared game row marked as having
 // achievements. The syncer uses it to tell an empty schema from Steam (which may be a failed answer) from a game that
@@ -408,6 +457,9 @@ func disableMissingOwnedGamesTx(tx *sql.Tx, profileID int64, owned []int64, now 
 			on conflict(profile_id, appid, groupid) do update set disabled=1, disabled_reason=`+notOwnedReasonSQL+`, updated_at=excluded.updated_at`, now, now, profileID); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`delete from profile_unowned_dlc_sets where profile_id=?`, profileID); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`delete from profile_game_tags where profile_id=?`, profileID)
 		return err
 	}
@@ -422,6 +474,11 @@ func disableMissingOwnedGamesTx(tx *sql.Tx, profileID int64, owned []int64, now 
 	if _, err := tx.Exec(`insert into profile_game_flags(profile_id, appid, groupid, disabled, disabled_reason, created_at, updated_at)
 		select profile_id, appid, groupid, 1, 'not_owned', ?, ? from profile_games where profile_id=? and appid not in (select value from json_each(?))
 		on conflict(profile_id, appid, groupid) do update set disabled=1, disabled_reason=`+notOwnedReasonSQL+`, updated_at=excluded.updated_at`, now, now, profileID, ownedJSON); err != nil {
+		return err
+	}
+	// Unowned DLC rows of a game the profile no longer owns are dropped: the Discovery list shows owned apps only, and
+	// the next sync of an owned game writes its rows again.
+	if _, err := tx.Exec(`delete from profile_unowned_dlc_sets where profile_id=? and appid not in (select value from json_each(?))`, profileID, ownedJSON); err != nil {
 		return err
 	}
 	_, err = tx.Exec(`delete from profile_game_tags where profile_id=? and appid not in (select value from json_each(?))`, profileID, ownedJSON)

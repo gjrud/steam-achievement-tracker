@@ -403,7 +403,9 @@ func (s *Service) syncGame(ctx context.Context, profile repository.Profile, game
 		return fmt.Errorf("user achievements: %w", err)
 	}
 	entries := buildSetEntries(game.AppID, schema, user)
-	return s.saveEntries(ctx, profile, game, entries, now)
+	// An empty groups answer does not say which DLC is owned: every DLC set would look unowned. The unowned list is
+	// then not known, and the stored unowned rows of the app are left as they are.
+	return s.saveEntries(ctx, profile, game, entries, len(user.Groups) > 0, now)
 }
 
 // syncGameLegacy is the pre-IPlayerService path: one group-0 entry from the old Web API endpoints.
@@ -426,7 +428,7 @@ func (s *Service) syncGameLegacy(ctx context.Context, profile repository.Profile
 	}
 	stats := buildAchievementStats(schema, playerAchievements, globalPercentages)
 	entries := []setEntry{{GroupID: 0, ImageAppID: game.AppID, stats: stats}}
-	return s.saveEntries(ctx, profile, game, entries, now)
+	return s.saveEntries(ctx, profile, game, entries, true, now)
 }
 
 // saveGameWithoutAchievements stores the game as no_achievements with its group-0 entry only. An empty schema is
@@ -449,7 +451,8 @@ func (s *Service) saveGameWithoutAchievements(ctx context.Context, profile repos
 	update := repository.GameSyncUpdate{
 		ProfileID: profile.ID, AppID: game.AppID, Name: game.Name, PlaytimeForever: game.PlaytimeForever,
 		HasAchievements: false, AchievementStatus: "no_achievements", SyncedAt: now,
-		Sets: []repository.SetSyncUpdate{{GroupID: 0, WasCompleted: wasEverCompleted(prev), NewlyIncomplete: prev.ManualWasCompleted}},
+		Sets:             []repository.SetSyncUpdate{{GroupID: 0, WasCompleted: wasEverCompleted(prev), NewlyIncomplete: prev.ManualWasCompleted}},
+		UnownedSetsKnown: true,
 	}
 	if err := s.Repo.SaveGameSync(update); err != nil {
 		return err
@@ -460,42 +463,84 @@ func (s *Service) saveGameWithoutAchievements(ctx context.Context, profile repos
 
 // saveEntries writes one successful game sync with the given entries, then refreshes the covers they show.
 // Entries may be empty (game has achievements but none is eligible); that prunes all entries of the game.
-// An entry flagged DLCNotOwned is written only when it is already stored for the profile: a DLC set the profile
-// does not own is not added, so it gets no row, snapshot, tag or cover. Skipped entries are left out of every
-// later step, and a stored unowned entry keeps its row and is updated as before.
-func (s *Service) saveEntries(ctx context.Context, profile repository.Profile, game steam.OwnedGame, entries []setEntry, now string) error {
+// A skipped entry is listed as an unowned DLC set (profile_unowned_dlc_sets) instead, for the Discovery list. That
+// list is written only when ownershipKnown is true; the stored unowned rows of the app are then replaced by it. The
+// skipped sets' covers are refreshed with the written ones, only when they are listed. None of this changes counters,
+// tags, snapshots or the new-set rule, because a listed set has no entry.
+func (s *Service) saveEntries(ctx context.Context, profile repository.Profile, game steam.OwnedGame, entries []setEntry, ownershipKnown bool, now string) error {
 	// Read once, before SaveGameSync writes: a game with no snapshot yet is a first scan, so none of its sets is new.
 	// Placeholder rows from SaveGameWarning do not count, and entries pruned earlier do (see HasSyncedEntries).
 	known, err := s.Repo.HasSyncedEntries(profile.ID, game.AppID)
 	if err != nil {
 		return err
 	}
+	// A new set is flagged only while the game's base set is complete: complete in this sync's entries, or complete at
+	// the previous sync when Steam added achievements to the base set in the same update. The stored base row is read
+	// only then, and only with a base entry in this sync (none means archived or absent: never complete).
+	base, hasBase := baseEntry(entries)
+	baseComplete := hasBase && base.stats.completed()
+	if known && hasBase && !baseComplete {
+		prevBase, err := s.Repo.ProfileGame(profile.ID, game.AppID, 0)
+		if err != nil {
+			return err
+		}
+		baseComplete = prevBase.IsCompleted
+	}
 	sets := make([]repository.SetSyncUpdate, 0, len(entries))
 	written := make([]setEntry, 0, len(entries))
+	var skipped []setEntry
 	for _, entry := range entries {
 		prev, err := s.Repo.ProfileGame(profile.ID, game.AppID, entry.GroupID)
 		if err != nil {
 			return err
 		}
+		// Without an ownership answer, an empty set of a stored entry does not show that its DLC is unowned: keep the
+		// stored flag, so an owned DLC set is not flipped to dlc_not_owned by a transient empty groups answer.
+		if !ownershipKnown && prev.Exists {
+			entry.DLCNotOwned = prev.DLCNotOwned
+		}
 		// An unowned DLC set that is not stored yet is not added; it is added on a sync where the DLC is owned.
 		if entry.DLCNotOwned && !prev.Exists {
+			skipped = append(skipped, entry)
 			continue
 		}
-		// A new set: the game was scanned before, and this set has neither a row nor a snapshot. HasHistory keeps a
-		// set that was pruned and comes back from being treated as new.
-		newSet := known && !prev.Exists && !prev.HasHistory
+		// A new set: the game was scanned before, this set has neither a row nor a snapshot (HasHistory keeps a set
+		// that was pruned and comes back from being treated as new), and the base set is complete (see baseComplete).
+		// A new set added while the base set is incomplete (or absent) is stored without the flag.
+		newSet := baseComplete && known && !prev.Exists && !prev.HasHistory
 		sets = append(sets, setSyncUpdate(entry, prev, newSet))
 		written = append(written, entry)
 	}
 	update := repository.GameSyncUpdate{
 		ProfileID: profile.ID, AppID: game.AppID, Name: game.Name, PlaytimeForever: game.PlaytimeForever,
 		HasAchievements: true, AchievementStatus: "ok", Sets: sets, SyncedAt: now,
+		UnownedSetsKnown: ownershipKnown,
+	}
+	shown := written
+	if ownershipKnown {
+		update.UnownedSets = unownedSetUpdates(skipped)
+		shown = slices.Concat(written, skipped)
 	}
 	if err := s.Repo.SaveGameSync(update); err != nil {
 		return err
 	}
-	s.refreshCovers(ctx, game, coverImageAppIDs(game.AppID, written))
+	s.refreshCovers(ctx, game, coverImageAppIDs(game.AppID, shown))
 	return nil
+}
+
+// unownedSetUpdates converts the skipped (unowned, not stored) entries into their unowned DLC set rows.
+func unownedSetUpdates(skipped []setEntry) []repository.UnownedSetUpdate {
+	if len(skipped) == 0 {
+		return nil
+	}
+	out := make([]repository.UnownedSetUpdate, 0, len(skipped))
+	for _, entry := range skipped {
+		out = append(out, repository.UnownedSetUpdate{
+			GroupID: entry.GroupID, Name: entry.Name, DLCAppID: entry.DLCAppID, Order: entry.Order,
+			TotalAchievements: entry.stats.total, GlobalAvgPercent: entry.stats.missingAvg,
+		})
+	}
+	return out
 }
 
 // setEntry is one eligible achievement set (appid + groupid) of a game for a profile.
@@ -514,8 +559,8 @@ type setEntry struct {
 // non-archived achievement. DLC ownership does not hide a set here: a DLC-bound set (groupid != 0, dlcappid != 0)
 // the player does not own is returned flagged DLCNotOwned. saveEntries then skips such a set unless it is already
 // stored for the profile, so an unowned DLC set that is new is not added.
-// A DLC group counts as owned when it is present in the user response or the player has any unlocked
-// achievement in it. Achievements whose groupid has no set metadata get a default set (see withDefaultSets).
+// A DLC group counts as owned when it is present in the user response and not flagged is_achievable:false, or the
+// player has any unlocked achievement in it. Achievements whose groupid has no set metadata get a default set (see withDefaultSets).
 // Totals count non-archived achievements only. Archived achievements are kept in the entry records.
 // The result follows the schema set order; duplicate groupids keep the first set.
 func buildSetEntries(appID int64, game steam.GameAchievements, user steam.UserAchievements) []setEntry {
@@ -571,9 +616,12 @@ func setEligible(set steam.AchievementSet) bool {
 	return !(set.Archived || set.DeveloperOnly || !set.Public)
 }
 
-// dlcNotOwned reports a DLC-bound set whose DLC the player does not own: no group flag and no unlocked achievement.
+// dlcNotOwned reports a DLC-bound set whose DLC the player does not own: its group is absent from the user response
+// or flagged is_achievable:false, and no achievement is unlocked. Steam keeps an unowned DLC's group in the response
+// with is_achievable:false, so a bare group entry is not proof of ownership.
 func dlcNotOwned(set steam.AchievementSet, achievements []steam.SetAchievement, user steam.UserAchievements) bool {
-	return set.GroupID != 0 && set.DLCAppID != 0 && !user.Groups[set.GroupID] && !anyUnlocked(achievements, user)
+	notOwnedGroup := !user.Groups[set.GroupID] || user.NotAchievable[set.GroupID]
+	return set.GroupID != 0 && set.DLCAppID != 0 && notOwnedGroup && !anyUnlocked(achievements, user)
 }
 
 // anyUnlocked reports whether the player has unlocked at least one of the given achievements.
@@ -614,10 +662,10 @@ func buildSetEntry(appID int64, set steam.AchievementSet, achievements []steam.S
 
 // setSyncUpdate converts an entry into its repository update. Completion and the was/newly-incomplete flags
 // are evaluated against the entry's own previous state. newSet is set by saveEntries for a set that appeared in
-// a game already scanned (see newlyIncomplete).
+// a game already scanned while its base set is complete now or was at the last sync (see newlyIncomplete).
 func setSyncUpdate(entry setEntry, prev repository.ProfileGameState, newSet bool) repository.SetSyncUpdate {
 	stats := entry.stats
-	isCompleted := stats.total > 0 && stats.unlocked == stats.total
+	isCompleted := stats.completed()
 	score := stats.score
 	return repository.SetSyncUpdate{
 		GroupID: entry.GroupID, Name: entry.Name, DLCAppID: entry.DLCAppID, DLCNotOwned: entry.DLCNotOwned, Order: entry.Order,
@@ -635,6 +683,11 @@ type achievementStats struct {
 	completion float64
 	missingAvg *float64
 	score      float64
+}
+
+// completed reports whether every countable achievement is unlocked. A set with no countable achievement is not complete.
+func (s achievementStats) completed() bool {
+	return s.total > 0 && s.unlocked == s.total
 }
 
 // statsTally counts countable achievements and the missing-average input.
@@ -726,8 +779,20 @@ func wasEverCompletedNow(prev repository.ProfileGameState, isCompleted bool) boo
 	return wasEverCompleted(prev) || isCompleted
 }
 
+// baseEntry returns the game's base set (groupid 0) entry of these entries; ok is false without one (none eligible,
+// or archived).
+func baseEntry(entries []setEntry) (setEntry, bool) {
+	for _, entry := range entries {
+		if entry.GroupID == 0 {
+			return entry, true
+		}
+	}
+	return setEntry{}, false
+}
+
 // newlyIncomplete reports whether an entry carries the new-achievements flag after this sync. A set that is new
-// to a game already scanned is flagged while it is not completed; the flag then sticks like the others.
+// to a game already scanned is flagged while it is not completed; saveEntries passes newSet only while the base
+// set is complete now or was at the last sync. The flag then sticks like the others.
 func newlyIncomplete(prev repository.ProfileGameState, isCompleted bool, total int, newSet bool) bool {
 	if incompleteAfterManualFlag(prev, isCompleted) {
 		return true

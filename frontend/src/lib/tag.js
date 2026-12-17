@@ -1,17 +1,23 @@
-// Filter chip order, shared by the Not completed and Completed views and by the tags on every card. The progress tags
+// Card tag order, shared by the Not completed and Completed views and by the tags on every card. The progress tags
 // come first, then the neutral-toned tags, adjacent after untouched (unvetted, no_achievements, set, dlc); the
-// danger-toned tags follow (dlc_not_owned, missing_achievements_in_dlc, missing_cover_art, sync_warning).
-export const suggestionTagOptions = ['new_achievements_added', 'almost_there', 'in_progress', 'untouched', 'unvetted', 'no_achievements', 'set', 'dlc', 'dlc_not_owned', 'missing_achievements_in_dlc', 'missing_cover_art', 'sync_warning']
+// danger-toned tags follow (dlc_not_owned, missing_achievements_in_dlc), then not_interested (the manual flag set
+// beside them), then missing_cover_art and sync_warning.
+const cardTagOrder = ['new_achievements_added', 'almost_there', 'in_progress', 'untouched', 'unvetted', 'no_achievements', 'set', 'dlc', 'dlc_not_owned', 'missing_achievements_in_dlc', 'not_interested', 'missing_cover_art', 'sync_warning']
+
+// Filter chips. dlc_not_owned has no chip: the backend keeps unowned DLC sets out of Not completed, so no chip view
+// holds one. It is still ordered on any card that carries it. Discovery offers only not_interested (see App.svelte).
+export const suggestionTagOptions = cardTagOrder.filter((tag) => tag !== 'dlc_not_owned')
 
 // Issue tags that describe an incomplete entry. Completed cards never show them, even if a stored tag is present.
-const incompleteOnlyTags = ['new_achievements_added', 'missing_achievements_in_dlc']
+// not_interested stays stored on a completed set (the flag is kept), but is only shown while the set is incomplete.
+const incompleteOnlyTags = ['new_achievements_added', 'missing_achievements_in_dlc', 'not_interested']
 
 // tagRank is the sort key for card tags: completed first, then the filter chip order, then unknown tags.
 // Unknown tags all share the last rank, so a stable sort keeps their original relative order.
 function tagRank(tag) {
   if (tag === 'completed') return -1
-  const index = suggestionTagOptions.indexOf(tag)
-  return index === -1 ? suggestionTagOptions.length : index
+  const index = cardTagOrder.indexOf(tag)
+  return index === -1 ? cardTagOrder.length : index
 }
 
 // gameTags lists the tags shown on a card and used for filtering. 'set' is derived for every non-base achievement
@@ -28,6 +34,15 @@ export function gameTags(game) {
   return visible.sort((a, b) => tagRank(a) - tagRank(b))
 }
 
+// discoveryCardTags lists the tags of one Discovery card: every entry is an unowned DLC set, so set, dlc and
+// dlc_not_owned are always present; a card the user flagged also carries not_interested. The result goes through
+// gameTags like the other cards, so the chip order matches.
+export function discoveryCardTags(card) {
+  const tags = ['set', 'dlc', 'dlc_not_owned']
+  if (card?.notInterested) tags.push('not_interested')
+  return tags
+}
+
 export function tagLabel(tag) {
   switch (tag) {
     case 'new_achievements_added': return 'New achievements added'
@@ -41,6 +56,7 @@ export function tagLabel(tag) {
     case 'unvetted': return 'Unvetted'
     case 'dlc_not_owned': return 'Not owned'
     case 'missing_achievements_in_dlc': return 'Achievements in DLC'
+    case 'not_interested': return 'Not interested'
     case 'missing_cover_art': return 'Missing cover art'
     case 'sync_warning': return 'Sync error'
     default: return tag
@@ -54,6 +70,7 @@ export function tagDescription(tag) {
     case 'unvetted': return 'New Steam app that Steam has not vetted yet'
     case 'dlc_not_owned': return 'You do not own the DLC for this achievement set.'
     case 'missing_achievements_in_dlc': return 'Remaining achievements belong to DLC or content you do not plan to count. Set manually from the card menu.'
+    case 'not_interested': return 'You marked this set as not interesting. Set manually from the card menu.'
     default: return ''
   }
 }
@@ -72,7 +89,8 @@ export function tagTone(tag) {
     case 'unvetted':
     case 'no_achievements':
     case 'set':
-    case 'dlc': return 'neutral'
+    case 'dlc':
+    case 'not_interested': return 'neutral'
     default: return 'neutral'
   }
 }

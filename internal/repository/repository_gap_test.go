@@ -160,14 +160,14 @@ func TestCardTagsUseFilterChipOrder(t *testing.T) {
 	profile := saveTestProfile(t, repo, "11111111111111111", "User One")
 	// Every issue and progress tag at once. The alphabetical order differs from the chip order on purpose.
 	saveSeedGame(t, repo, profile.ID, 77, "Ordered Tags", 60,
-		dashboardSeed{GroupID: 0, Total: 10, Unlocked: 3, Percent: 30, Score: 10, WasCompleted: true, NewlyIncomplete: true, MissingDLC: true, SyncWarning: true})
+		dashboardSeed{GroupID: 0, Total: 10, Unlocked: 3, Percent: 30, Score: 10, WasCompleted: true, NewlyIncomplete: true, MissingDLC: true, NotInterested: true, SyncWarning: true})
 
 	cards, err := repo.GameCards(profile.ID, "suggestions")
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertStrings(t, "tags", cardByEntryKey(t, cards, "77:0").Tags, []string{
-		"new_achievements_added", "in_progress", "missing_achievements_in_dlc", "missing_cover_art", "sync_warning",
+		"new_achievements_added", "in_progress", "missing_achievements_in_dlc", "not_interested", "missing_cover_art", "sync_warning",
 	})
 }
 
@@ -285,34 +285,23 @@ func TestSortGameCardsTable(t *testing.T) {
 			want: []string{"11:0", "12:0"},
 		},
 		{
-			name:   "category order candidate, not owned, DLC flagged, no achievements",
+			name:   "category order candidate, DLC flagged, no achievements",
 			filter: "suggestions",
 			cards: []GameCard{
 				{EntryKey: "20:0", Name: "No Ach"},
 				{EntryKey: "21:1", Name: "Flagged Top", TotalAchievements: 10, UnlockedAchievements: 1, SuggestionScore: score(99), MissingDLC: true},
-				{EntryKey: "22:1", Name: "Unowned Mid", TotalAchievements: 10, SuggestionScore: score(80), DLCNotOwned: true},
 				{EntryKey: "23:0", Name: "Candidate Low", TotalAchievements: 10, UnlockedAchievements: 1, SuggestionScore: score(1)},
 			},
-			want: []string{"23:0", "22:1", "21:1", "20:0"},
+			want: []string{"23:0", "21:1", "20:0"},
 		},
 		{
-			name:   "DLC not owned and flagged belongs to the not owned group",
+			name:   "DLC flagged cards sort by score after candidates",
 			filter: "suggestions",
 			cards: []GameCard{
 				{EntryKey: "31:1", Name: "Flagged", TotalAchievements: 10, SuggestionScore: score(50), MissingDLC: true},
-				{EntryKey: "30:1", Name: "Flag Both", TotalAchievements: 10, SuggestionScore: score(99), DLCNotOwned: true, MissingDLC: true},
 				{EntryKey: "32:0", Name: "Candidate", TotalAchievements: 10, SuggestionScore: score(1)},
 			},
-			want: []string{"32:0", "30:1", "31:1"},
-		},
-		{
-			name:   "not owned group ordered by name",
-			filter: "suggestions",
-			cards: []GameCard{
-				{EntryKey: "40:1", Name: "Zed Unowned", TotalAchievements: 10, DLCNotOwned: true},
-				{EntryKey: "41:1", Name: "Aaa Unowned", TotalAchievements: 10, DLCNotOwned: true},
-			},
-			want: []string{"41:1", "40:1"},
+			want: []string{"32:0", "31:1"},
 		},
 		{
 			name:   "completed filter sorts by name only, case-insensitive",

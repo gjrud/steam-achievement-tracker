@@ -125,7 +125,7 @@
     class="app-scrollbar-thumb"
     bind:this={thumbEl}
     style:height="{thumbHeight}px"
-    style:transform="translateY({thumbTop}px)"
+    style:transform="translateY({Math.round(thumbTop)}px)"
     onpointerdown={onThumbDown}
     onpointermove={onThumbMove}
     onpointerup={endDrag}

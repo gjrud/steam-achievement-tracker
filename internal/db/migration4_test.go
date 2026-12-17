@@ -223,8 +223,9 @@ func TestMigration4PrunesSnapshotsAndPreservesReaderAnswers(t *testing.T) {
 	}
 	defer conn.Close()
 
-	// Migration 4 is version 4 by definition; the literal is the point of this test.
-	assertUserVersion(t, conn, 4)
+	// Opening runs every migration up to the latest, so the database ends at latestVersion(); migration 4 is
+	// recorded as applied and its effects are checked below.
+	assertUserVersion(t, conn, latestVersion())
 	assertMigration(t, conn, 4)
 	assertCount(t, conn, `select count(*) from schema_migrations where version=4 and name='add_lookup_indexes_and_prune_snapshots'`, 1)
 
