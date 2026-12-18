@@ -46,7 +46,7 @@ Uninstalling never removes your data, cache, logs, or saved API key.
 
 The key is stored in the system keyring under service `steam-achievement-tracker` and user `steam-web-api-key` (Secret Service on Linux; a generic credential in Windows Credential Manager). Settings cannot change the key. To replace it before a profile is connected, use **Replace key** on the setup screen. Once a profile is connected, remove the profile with **Delete API key** turned on (see [Remove the profile](#remove-the-profile); leave **Delete profile data** off to keep its data), enter the new key, and connect the same profile again.
 
-![API key form, opened with Replace key](assets/screenshots/setup-apikey.webp)
+![API key setup screen, a key being typed](assets/screenshots/setup-apikey.webp)
 
 ## Usage
 
@@ -96,6 +96,8 @@ Games ranked by how close they are to being finished, with title search and tag 
 DLC achievement sets you do not own, for games in your library. The tab is always shown and has no count on the tab itself. Like **Not completed** and **Completed**, the view is a bare grid of cards with no section header and no results count. Search matches the set title, the raw set name or the base game name. The tag filter panel is always shown here, with an **All** chip that counts every card in the view (0 when the list is empty). It adds a **Not interested** chip only while a card in the view is flagged. Cards show the cover, the set title, the **Set**, **DLC** and **Not owned** tags (and **Not interested** on a flagged card), a progress bar that stays empty with `0 / N` achievements (you own none of the set), playtime, and a muted `Missing avg unlock: X%` line with the set's average global unlock rate. That line is left out when Steam gives no rate. The base game name is not a separate line, since the set title already includes it. Cards do not open a store page and have no link. Their right-click menu has one item, **Mark as not interested** (or **Clear not interested flag**).
 
 The list is ranked by the number of completed sets of the same game, then by playtime, then by the average global unlock rate (sets with no known rate last). Sets you marked **Not interested** go after the others, in the same order. Once you own the DLC, its set moves to **Not completed** (or **Completed**, if already fully unlocked) on the next sync, like any new set.
+
+![DLC Discovery view](assets/screenshots/discovery.png)
 
 Discovery has three limits:
 
