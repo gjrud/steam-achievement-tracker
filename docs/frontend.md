@@ -379,7 +379,7 @@ Rendered by `SettingsView`, below the library sync section. It is hidden when th
 | `setup.js` | Loaded for every test file (`test.setupFiles`). Imports `@testing-library/jest-dom/vitest`. Replaces jsdom's `window.scrollTo` with a no-op so tests can spy on it. After each test, resets runtime event listeners, the Browser mock and the window mock. |
 | `wails-app-mock.js` | Replacement for the generated `app.js`, through the test alias. Exports one function per binding with the same explicit parameters. `__setWailsMocks` and `__resetWailsMocks` replace handlers. Unset handlers reject with `Missing Wails mock handler: <Name>`. |
 | `wails-runtime-mock.js` | Replacement for `@wailsio/runtime`. Exports `RuntimeError` (the class a bound method's error rejects with; tests reject backend failures with it). `Events.On` stores listeners, `Events.Types.Common` has the window event names, and `__emitWailsEvent`, `__listenerCount` and `__resetWailsEvents` control them. `Window` (`Minimise`, `Close`, `ToggleMaximise`, `IsMaximised`) records its calls for `__windowCalls()`; its maximised flag is set by `__setMaximised`, flipped by `ToggleMaximise` (which emits the matching event), and cleared by `__resetWindow`. `Browser.OpenURL` records URLs (`__openedUrls()` returns them), and `__failBrowserOpen` makes it reject. `Call` (`{RuntimeError}`) is what `format.js` reads. |
-| `app-fixtures.js` | State builders (`baseState`, `dashboardState`, `missingKeyState`, `profileSetupState`, `game`, `manyGames`, `syncRun`, `syncingState`, `finishedState`), `emitSyncChanged`, `settle`, `advance` (fake-timer helpers), `rejecting`, and click helpers. |
+| `app-fixtures.js` | State builders (`baseState`, `dashboardState`, `missingKeyState`, `profileSetupState`, `game`, `manyGames`, `syncRun`, `syncingState`, `finishedState`), `emitSyncChanged`, `SYNC_EVENT_GAP_MS` (the 300 ms event gap, to advance by between two emits), `settle`, `advance` (fake-timer helpers), `rejecting`, and click helpers. |
 | `wails-bindings.test.js` | Drift checks; see [testing.md](testing.md#drift-checks-wails-bindingstestjs). |
 | `update-fixtures.js` | Update state builders (`updateSnapshot`, `latestRelease`, `availableSnapshot`), `fakeUpdateApi`, `loadedStore` and `flush`, for the updater tests. |
 
@@ -389,7 +389,7 @@ Drift checks (`wails-bindings.test.js`): see [testing.md](testing.md#drift-check
 
 When a backend binding changes: run `wails3 generate bindings`, then update `wails-app-mock.js` to match.
 
-Suites, helpers and test-writing rules: [testing.md](testing.md#frontend-tests).
+Suites and test-writing rules: [testing.md](testing.md#frontend-tests).
 
 ## Tooling notes
 

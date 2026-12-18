@@ -104,6 +104,13 @@ The in-app updater writes outside the three app roots: `<target>.bak`, `<exe>.ol
 
 The NSIS uninstaller (`build/windows/nsis/project.nsi`) deletes `$INSTDIR\<exe>.old.*` and `$INSTDIR\<exe>.bak`. It then handles each `$INSTDIR\wails-update-*` folder: it deletes only that folder's `.artifact` and `*-windows-amd64-portable.exe` files and removes the folder with a non-recursive `RMDir`. A leftover staging folder is therefore removed, and so is the install folder once it is empty. Anything else inside a `wails-update-*` folder keeps that folder, and the install folder then stays behind. The uninstaller never uses `RMDir /r`: an unrelated file in `$INSTDIR` also keeps the install folder.
 
+### Uninstall manual check
+
+Windows uninstall with leftover update folders needs an installed copy and the NSIS installer, so it is not run in CI. Each case starts from a fresh install. A payload folder is `$INSTDIR\wails-update-123` holding `.artifact` and `steam-achievement-tracker-windows-amd64-portable.exe`.
+
+- Case 1: a payload folder plus an empty `$INSTDIR\wails-update-789`. Uninstall and expect both folders and the install folder gone, and the data, cache and API key kept.
+- Case 2: a payload folder, a second payload folder `wails-update-456` that also holds an unrelated `notes.txt`, and a plain file named `wails-update-x`. Uninstall and expect `wails-update-123` gone, `wails-update-456` kept with only `notes.txt` in it, `wails-update-x` kept, so the install folder stays; data, cache and API key kept.
+
 ## internal/keyring
 
 Stores the Steam Web API key exclusively in the OS keyring via `github.com/zalando/go-keyring`: Secret Service on Linux, Windows Credential Manager on Windows (go-keyring also supports macOS, which this project does not target). No environment-variable or plaintext fallback exists.
