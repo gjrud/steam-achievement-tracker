@@ -41,6 +41,14 @@ tasks:
     cmds:
       - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}
 
+  docs:media:
+    summary: Regenerates the README media in assets/screenshots from the real app (Linux only; close the app first). One-time setup with CLI_ARGS="--install-abcurves"; scratch output with CLI_ARGS="--out-dir <dir>"
+    preconditions:
+      - sh: '[ "{{OS}}" = "linux" ]'
+        msg: "docs:media runs on Linux only. See docs/readme-media.md."
+    cmds:
+      - node scripts/readme-media/capture.mjs {{.CLI_ARGS}}
+
   setup:docker:
     summary: Builds Docker image for cross-compilation (~800MB download)
     cmds:
