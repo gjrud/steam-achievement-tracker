@@ -4,11 +4,11 @@ go 1.27.4
 
 require (
 	github.com/adrg/xdg v0.5.3
-	github.com/mattn/go-sqlite3 v1.14.53
+	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/wailsapp/wails/v3 v3.1.0
-	github.com/zalando/go-keyring v0.2.8
-	golang.org/x/mod v0.43.0
-	golang.org/x/sys v0.50.0
+	github.com/zalando/go-keyring v0.2.9
+	golang.org/x/mod v0.44.0
+	golang.org/x/sys v0.51.0
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 )
 
